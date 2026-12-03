@@ -755,55 +755,67 @@ rid|{}\nplatformID|0,1,1\ndeviceVersion|0\ncountry|jp\nhash|{}\nmac|{}\nwk|{}\nz
             }
             self.service_once();
             self.drain_script_requests();
-// === SUPERVISOR: restart hanya jika script punya penanda @auto-restart ===
-if !self.script_user_stopped
-    && self.script_req_rx.is_none()
-    && self.script_last_restart.elapsed() >= std::time::Duration::from_secs(2)
-{
-    if let Some(content) = self.script_content.clone() {
-        if content.contains("@auto-restart") {
-            self.script_last_restart = std::time::Instant::now();
-            self.log_console("[Bot] Script died — auto-restarting".to_string());
+        // === SUPERVISOR: restart hanya jika script punya penanda @auto-restart ===
+        if !self.script_user_stopped
+            && self.script_req_rx.is_none()
+            && self.script_last_restart.elapsed() >= std::time::Duration::from_secs(2)
+        {
+            if let Some(content) = self.script_content.clone() {
+                if content.contains("@auto-restart") {
+                    self.script_last_restart = std::time::Instant::now();
+                    self.log_console("[Bot] Script died — auto-restarting".to_string());
 
-            self.script_stop.store(true, Ordering::Relaxed);
-            self.script_req_rx = None;
-            self.script_reply_tx = None;
-            self.event_tx = None;
-            self.script_stop.store(false, Ordering::Relaxed);
+                    self.script_stop.store(true, Ordering::Relaxed);
+                    self.script_req_rx = None;
+                    self.script_reply_tx = None;
+                    self.event_tx = None;
+                    self.script_stop.store(false, Ordering::Relaxed);
 
-            let (req_tx, req_rx) =
-                crossbeam_channel::unbounded::<crate::script_channel::ScriptRequest>();
-            let (reply_tx, reply_rx) =
-                crossbeam_channel::unbounded::<crate::script_channel::ScriptReply>();
-            let (event_tx, event_rx) = crossbeam_channel::bounded::<BotEventRaw>(256);
+                    let (req_tx, req_rx) =
+                        crossbeam_channel::unbounded::<crate::script_channel::ScriptRequest>();
+                    let (reply_tx, reply_rx) =
+                        crossbeam_channel::unbounded::<crate::script_channel::ScriptReply>();
+                    let (event_tx, event_rx) = crossbeam_channel::bounded::<BotEventRaw>(256);
 
-            self.script_req_rx = Some(req_rx);
-            self.script_reply_tx = Some(reply_tx);
-            self.event_tx = Some(event_tx);
+                    self.script_req_rx = Some(req_rx);
+                    self.script_reply_tx = Some(reply_tx);
+                    self.event_tx = Some(event_tx);
 
-            let items = self.items_dat.clone();
-            let state = self.state.clone();
-            let stop_flag = self.script_stop.clone();
-            let username = self.username.clone();
+                    let items = self.items_dat.clone();
+                    let state = self.state.clone();
+                    let stop_flag = self.script_stop.clone();
+                    let username = self.username.clone();
 
-            std::thread::spawn(move || {
-                crate::lua::run_script_threaded(
-                    req_tx, reply_rx, event_rx, items, state, stop_flag, username, content,
-                );
-            });
+                    std::thread::spawn(move || {
+                        crate::lua::run_script_threaded(
+                            req_tx, reply_rx, event_rx, items, state, stop_flag, username, content,
+                        );
+                    });
+                }
+            }
         }
+        // === end supervisor ===
+
+        if self.auto_collect
+            && self.collect_timer.elapsed()
+            >= std::time::Duration::from_millis(self.collect_interval)
+        {
+            self.collect_timer = std::time::Instant::now();
+            self.collect(None, None);
+        }
+
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    } // <--- Penutup loop {
+} // <--- Penutup pub fn run
+
+/// Sleep for `ms` milliseconds while keeping ENet alive.
+pub fn sleep_ms(&mut self, ms: u64) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(ms);
+    while std::time::Instant::now() < deadline {
+        self.service_once();
+        std::thread::sleep(std::time::Duration::from_millis(10));
     }
 }
-// === end supervisor ===
-    /// Sleep for `ms` milliseconds while keeping ENet alive.
-    pub fn sleep_ms(&mut self, ms: u64) {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(ms);
-        while std::time::Instant::now() < deadline {
-            self.service_once();
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-    }
-
     /// Process all pending ENet events once.
     pub fn service_once(&mut self) {
         while let Some(event) = self.host.next_event() {
