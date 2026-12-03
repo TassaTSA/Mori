@@ -427,7 +427,7 @@ function AutoPanel({ botId }: { botId: number }) {
     if (mode !== 'break' && id === 0) { alert('Pilih item dulu'); return }
     const wait = Math.max(50, parseInt(delay, 10) || 200)
     const max = Math.max(0, parseInt(rounds, 10) || 0)
-    const lua = `-- @auto-restart
+        const lua = `-- @auto-restart
 local pts = {${sel.map((p) => '{' + p + '}').join(',')}}
 local id, wait, max = ${id}, ${wait}, ${max}
 local doPut, doBreak = ${mode !== 'break'}, ${mode !== 'put'}
@@ -448,7 +448,8 @@ local function target(v)
 end
 
 while true do
-  pcall(function()
+  -- TANGKAP ERROR: Jika bot mati / koneksi putus, hentikan script ini
+  local ok = pcall(function()
     local bot = getBot()
     if not bot then return end
     local round = 0
@@ -476,6 +477,10 @@ while true do
       sleep(wait)
     end
   end)
+  
+  -- JIKA ERROR, KELUAR DARI LOOP
+  if not ok then break end
+  
   sleep(1000)
 end`
     api.sendCmd(botId, { type: 'run_script', content: lua }).catch(() => {})
