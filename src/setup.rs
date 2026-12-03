@@ -1,3 +1,4 @@
+
 use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -140,11 +141,14 @@ pub fn fetch_latest_game_version(agent: &ureq::Agent) -> Result<String> {
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Mori/2.0",
         )
         .call()?;
+
     let body = resp.body_mut().read_to_string()?;
     let data: MariLatestResponse = serde_json::from_str(&body)?;
+
     if data.version.trim().is_empty() {
         bail!("empty version returned by {}", LATEST_CACHE_API);
     }
+
     Ok(data.version)
 }
 
@@ -156,13 +160,16 @@ pub fn fetch_latest_items_meta(agent: &ureq::Agent) -> Result<ArchiveLatestItem>
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Mori/2.0",
         )
         .call()?;
+
     let body = resp.body_mut().read_to_string()?;
     let data: ArchiveLatestResponse = serde_json::from_str(&body)?;
+
     Ok(data.latest)
 }
 
 pub fn download_items_dat(agent: &ureq::Agent, filename: &str) -> Result<Vec<u8>> {
     let url = format!("{}/{}", ITEMS_ARCHIVE_RAW_BASE, filename);
+
     let mut resp = agent
         .get(&url)
         .header(
@@ -170,7 +177,9 @@ pub fn download_items_dat(agent: &ureq::Agent, filename: &str) -> Result<Vec<u8>
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Mori/2.0",
         )
         .call()?;
+
     let bytes = resp.body_mut().read_to_vec()?;
+
     Ok(bytes)
 }
 
@@ -182,24 +191,36 @@ pub fn download_items_dat(agent: &ureq::Agent, filename: &str) -> Result<Vec<u8>
 /// 5. Saves state to `.cache/config.json` and updates the active runtime config.
 pub fn init() {
     println!("[Setup] Initializing auto-update check...");
+
     let _ = fs::create_dir_all(cache_dir());
 
     let mut current_config = load_cached_config().unwrap_or_default();
+
     current_config.protocol = DEFAULT_PROTOCOL;
     current_config.fhash = DEFAULT_FHASH;
+
     let agent = create_agent();
 
     // 1. Check latest game version
     match fetch_latest_game_version(&agent) {
         Ok(v) => {
-            println!("[Setup] Latest Growtopia version: {}", v);
-            current_config.game_version = v;
+            let game_version =
+                std::env::var("GAME_VERSION").unwrap_or(v);
+
+            println!("[Setup] Using Growtopia version: {}", game_version);
+
+            current_config.game_version = game_version;
         }
         Err(e) => {
             eprintln!(
                 "[Setup] Warning: Failed to fetch latest game version: {e}. Using: {}",
                 current_config.game_version
             );
+
+            // Use GAME_VERSION even if the API is unavailable
+            if let Ok(game_version) = std::env::var("GAME_VERSION") {
+                current_config.game_version = game_version;
+            }
         }
     }
 
@@ -218,8 +239,12 @@ pub fn init() {
                 match fs::read(&items_path) {
                     Ok(bytes) => {
                         let local_hash = proton_sdk_hash(&bytes);
+
                         if local_hash == meta.hash {
-                            println!("[Setup] .cache/items.dat is up to date (hash: {local_hash})");
+                            println!(
+                                "[Setup] .cache/items.dat is up to date (hash: {local_hash})"
+                            );
+
                             need_download = false;
                             current_config.items_hash = meta.hash;
                             current_config.items_content = meta.content.clone();
@@ -231,25 +256,33 @@ pub fn init() {
                         }
                     }
                     Err(e) => {
-                        eprintln!("[Setup] Failed reading existing .cache/items.dat: {e}");
+                        eprintln!(
+                            "[Setup] Failed reading existing .cache/items.dat: {e}"
+                        );
                     }
                 }
             } else {
-                println!("[Setup] .cache/items.dat not found, downloading from archive...");
+                println!(
+                    "[Setup] .cache/items.dat not found, downloading from archive..."
+                );
             }
 
             if need_download {
                 match download_items_dat(&agent, &meta.content) {
                     Ok(bytes) => {
                         let hash = proton_sdk_hash(&bytes);
+
                         if hash == meta.hash {
                             if let Err(e) = fs::write(&items_path, &bytes) {
-                                eprintln!("[Setup] Failed to save .cache/items.dat: {e}");
+                                eprintln!(
+                                    "[Setup] Failed to save .cache/items.dat: {e}"
+                                );
                             } else {
                                 println!(
                                     "[Setup] Successfully downloaded and verified .cache/items.dat ({} bytes, hash: {hash})",
                                     bytes.len()
                                 );
+
                                 current_config.items_hash = meta.hash;
                                 current_config.items_content = meta.content;
                             }
@@ -261,30 +294,42 @@ pub fn init() {
                         }
                     }
                     Err(e) => {
-                        eprintln!("[Setup] Failed to download {}: {e}", meta.content);
+                        eprintln!(
+                            "[Setup] Failed to download {}: {e}",
+                            meta.content
+                        );
                     }
                 }
             }
         }
         Err(e) => {
-            eprintln!("[Setup] Warning: Failed to fetch items archive: {e}");
+            eprintln!(
+                "[Setup] Warning: Failed to fetch items archive: {e}"
+            );
+
             let items_path = items_dat_path();
+
             if items_path.exists() {
                 if let Ok(bytes) = fs::read(&items_path) {
                     let hash = proton_sdk_hash(&bytes);
                     current_config.items_hash = hash;
-                    println!("[Setup] Using local .cache/items.dat (hash: {hash})");
+
+                    println!(
+                        "[Setup] Using local .cache/items.dat (hash: {hash})"
+                    );
                 }
             }
         }
     }
 
-    // Save updated config
+    // 3. Save updated config
     if let Err(e) = save_cached_config(&current_config) {
-        eprintln!("[Setup] Failed to save .cache/config.json: {e}");
+        eprintln!(
+            "[Setup] Failed to save .cache/config.json: {e}"
+        );
     }
 
-    // Store in global static
+    // 4. Store in global static
     if let Some(lock) = CONFIG.get() {
         *lock.write().unwrap() = current_config;
     } else {
@@ -299,13 +344,20 @@ mod tests {
     #[test]
     fn test_cache_paths() {
         assert_eq!(cache_dir(), PathBuf::from(".cache"));
-        assert_eq!(items_dat_path(), PathBuf::from(".cache/items.dat"));
-        assert_eq!(config_path(), PathBuf::from(".cache/config.json"));
+        assert_eq!(
+            items_dat_path(),
+            PathBuf::from(".cache/items.dat")
+        );
+        assert_eq!(
+            config_path(),
+            PathBuf::from(".cache/config.json")
+        );
     }
 
     #[test]
     fn test_config_defaults() {
         let cfg = CacheConfig::default();
+
         assert_eq!(cfg.protocol, DEFAULT_PROTOCOL);
         assert_eq!(cfg.fhash, DEFAULT_FHASH);
     }
@@ -315,9 +367,17 @@ mod tests {
     fn test_fetch_latest_version() {
         let agent = create_agent();
         let res = fetch_latest_game_version(&agent);
-        assert!(res.is_ok(), "Failed to fetch version: {:?}", res.err());
+
+        assert!(
+            res.is_ok(),
+            "Failed to fetch version: {:?}",
+            res.err()
+        );
+
         let version = res.unwrap();
+
         assert!(!version.is_empty());
+
         println!("Fetched game version: {version}");
     }
 
@@ -326,10 +386,18 @@ mod tests {
     fn test_fetch_latest_items_meta() {
         let agent = create_agent();
         let res = fetch_latest_items_meta(&agent);
-        assert!(res.is_ok(), "Failed to fetch items meta: {:?}", res.err());
+
+        assert!(
+            res.is_ok(),
+            "Failed to fetch items meta: {:?}",
+            res.err()
+        );
+
         let meta = res.unwrap();
+
         assert!(meta.content.starts_with("items-"));
         assert_ne!(meta.hash, 0);
+
         println!(
             "Fetched latest archive: {} (hash: {})",
             meta.content, meta.hash
