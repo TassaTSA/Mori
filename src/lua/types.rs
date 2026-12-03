@@ -15,20 +15,19 @@ pub(super) struct BotProxy {
 
 impl BotProxy {
     pub fn request(
-        &self,
-        req: crate::script_channel::ScriptRequest,
-    ) -> mlua::Result<crate::script_channel::ScriptReply> {
-        // 1. Cek apakah bot masih hidup saat mengirim perintah
-        self.req_tx
-            .send(req)
-            .map_err(|_| mlua::Error::RuntimeError("Bot disconnected".into()))?;
-
-        // 2. Cek apakah bot masih hidup saat menunggu balasan (mencegah panic)
-        self.reply_rx
-            .recv()
-            .map_err(|_| mlua::Error::RuntimeError("Bot thread gone".into()))
+    &self,
+    req: crate::script_channel::ScriptRequest,
+) -> crate::script_channel::ScriptReply {
+    // Cegah panic kalau bot sudah mati saat kirim perintah
+    if self.req_tx.send(req).is_err() {
+        return crate::script_channel::ScriptReply::Ack;
     }
-} // <--- PENUTUP impl BotProxy (Jangan sampai hilang)
+    // Cegah panic kalau bot mati saat menunggu balasan
+    match self.reply_rx.recv() {
+        Ok(reply) => reply,
+        Err(_) => crate::script_channel::ScriptReply::Ack,
+    }
+}
 
 pub(super) struct LuaWorld {
     pub world: Arc<World>,
