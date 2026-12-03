@@ -18,7 +18,9 @@ impl BotProxy {
         &self,
         req: crate::script_channel::ScriptRequest,
     ) -> crate::script_channel::ScriptReply {
-        self.req_tx.send(req).expect("bot thread gone");
+        if tx.send(req).is_err() {
+    return Err(mlua::Error::RuntimeError("Script stopped by bot".into()));
+}
         self.reply_rx.recv().expect("bot thread gone")
     }
 }
