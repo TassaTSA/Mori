@@ -281,52 +281,52 @@ impl LuaUserData for BotProxy {
         // ── State queries ──────────────────────────────────────────────────────
         methods.add_method("isInWorld", |_, p, name: Option<String>| {
             match p.request(Req::IsInWorld { name }) { Rep::Bool(v) => Ok(v), _ => Ok(false) }
-        });
+        })?;
 
         methods.add_method("isInTile", |_, p, (x, y): (u32, u32)| {
             match p.request(Req::IsInTile { x, y }) { Rep::Bool(v) => Ok(v), _ => Ok(false) }
-        });
+        })?;
 
         // ── Network ────────────────────────────────────────────────────────────
         methods.add_method("connect", |_, p, ()| {
-            p.request(Req::Reconnect);
+            p.request(Req::Reconnect)?;
             Ok(true)
         });
 
         methods.add_method("disconnect", |_, p, ()| {
-            p.request(Req::Disconnect);
+            p.request(Req::Disconnect)?;
             Ok(())
         });
 
         methods.add_method("sendRaw", |_, p, pkt: LuaAnyUserData| {
             let pkt = pkt.borrow::<LuaGameUpdatePacket>()?.0.clone();
-            p.request(Req::SendRaw { pkt });
+            p.request(Req::SendRaw { pkt })?;
             Ok(())
         });
 
         methods.add_method("sendPacket", |_, p, (ptype, text): (u8, String)| {
-            p.request(Req::SendPacket { ptype, text });
+            p.request(Req::SendPacket { ptype, text })?;
             Ok(())
         });
 
         // ── World actions ──────────────────────────────────────────────────────
         methods.add_method("warp", |_, p, (name, id): (String, Option<String>)| {
-            p.request(Req::Warp { name, id: id.unwrap_or_default() });
+            p.request(Req::Warp { name, id: id.unwrap_or_default() })?;
             Ok(())
         });
 
         methods.add_method("say", |_, p, text: String| {
-            p.request(Req::Say { text });
+            p.request(Req::Say { text })?;
             Ok(())
         });
 
         methods.add_method("leaveWorld", |_, p, ()| {
-            p.request(Req::LeaveWorld);
+            p.request(Req::LeaveWorld)?;
             Ok(())
         });
 
         methods.add_method("respawn", |_, p, ()| {
-            p.request(Req::Respawn);
+            p.request(Req::Respawn)?;
             Ok(())
         });
 
@@ -336,27 +336,27 @@ impl LuaUserData for BotProxy {
         });
 
         methods.add_method("place", |_, p, (x, y, item): (i32, i32, u32)| {
-            p.request(Req::Place { x, y, item });
+            p.request(Req::Place { x, y, item })?;
             Ok(())
         });
 
         methods.add_method("hit", |_, p, (x, y): (i32, i32)| {
-            p.request(Req::Hit { x, y });
+            p.request(Req::Hit { x, y })?;
             Ok(())
         });
 
         methods.add_method("wrench", |_, p, (x, y): (i32, i32)| {
-            p.request(Req::Wrench { x, y });
+            p.request(Req::Wrench { x, y })?;
             Ok(())
         });
 
         methods.add_method("wrenchPlayer", |_, p, net_id: u32| {
-            p.request(Req::WrenchPlayer { net_id });
+            p.request(Req::WrenchPlayer { net_id })?;
             Ok(())
         });
 
         methods.add_method("enter", |_, p, pass: Option<String>| {
-            p.request(Req::Enter { pass });
+            p.request(Req::Enter { pass })?;
             Ok(())
         });
 
@@ -435,27 +435,27 @@ impl LuaUserData for BotProxy {
         });
 
         methods.add_method("setAutoCollect", |_, p, enabled: bool| {
-            p.request(Req::SetAutoCollect { enabled });
+            p.request(Req::SetAutoCollect { enabled })?;
             Ok(())
         });
 
         methods.add_method("setIgnoreGems", |_, p, enabled: bool| {
-            p.request(Req::SetIgnoreGems { enabled });
+            p.request(Req::SetIgnoreGems { enabled })?;
             Ok(())
         });
 
         methods.add_method("setIgnoreEssences", |_, p, enabled: bool| {
-            p.request(Req::SetIgnoreEssences { enabled });
+            p.request(Req::SetIgnoreEssences { enabled })?;
             Ok(())
         });
 
         methods.add_method("setAutoLeaveOnMod", |_, p, enabled: bool| {
-            p.request(Req::SetAutoLeaveOnMod { enabled });
+            p.request(Req::SetAutoLeaveOnMod { enabled })?;
             Ok(())
         });
 
         methods.add_method("setAutoBan", |_, p, enabled: bool| {
-            p.request(Req::SetAutoBan { enabled });
+            p.request(Req::SetAutoBan { enabled })?;
             Ok(())
         });
 
@@ -476,12 +476,12 @@ impl LuaUserData for BotProxy {
         });
 
         methods.add_method("findPath", |_, p, (x, y): (u32, u32)| {
-            p.request(Req::FindPath { x, y });
+            p.request(Req::FindPath { x, y })?;
             Ok(())
         });
 
         methods.add_method("collectObject", |_, p, (oid, range): (u32, f32)| {
-            p.request(Req::CollectObject { uid: oid, range });
+            p.request(Req::CollectObject { uid: oid, range })?;
             Ok(())
         });
 
