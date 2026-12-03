@@ -469,6 +469,9 @@ rid|{rid}\nplatformID|0,1,1\ndeviceVersion|0\ncountry|jp\nhash|{hash}\nmac|{mac}
             world: None,
             state,
             cmd_rx,
+script_content: None,
+script_last_restart: std::time::Instant::now(),
+script_user_stopped: false,
             temporary_data: TemporaryData::default(),
             auto_collect: true,
             ignore_gems: false,
@@ -752,6 +755,44 @@ rid|{}\nplatformID|0,1,1\ndeviceVersion|0\ncountry|jp\nhash|{}\nmac|{}\nwk|{}\nz
             }
             self.service_once();
             self.drain_script_requests();
+// === SUPERVISOR: auto-restart script jika mati tak terduga ===
+if !self.script_user_stopped
+    && self.script_content.is_some()
+    && self.script_req_rx.is_none()
+    && self.script_last_restart.elapsed() >= std::time::Duration::from_secs(2)
+{
+    self.script_last_restart = std::time::Instant::now();
+    let content = self.script_content.clone().unwrap();
+    self.log_console("[Bot] Script died unexpectedly — auto-restarting".to_string());
+
+    self.script_stop.store(true, Ordering::Relaxed);
+    self.script_req_rx = None;
+    self.script_reply_tx = None;
+    self.event_tx = None;
+    self.script_stop.store(false, Ordering::Relaxed);
+
+    let (req_tx, req_rx) =
+        crossbeam_channel::unbounded::<crate::script_channel::ScriptRequest>();
+    let (reply_tx, reply_rx) =
+        crossbeam_channel::unbounded::<crate::script_channel::ScriptReply>();
+    let (event_tx, event_rx) = crossbeam_channel::bounded::<BotEventRaw>(256);
+
+    self.script_req_rx = Some(req_rx);
+    self.script_reply_tx = Some(reply_tx);
+    self.event_tx = Some(event_tx);
+
+    let items = self.items_dat.clone();
+    let state = self.state.clone();
+    let stop_flag = self.script_stop.clone();
+    let username = self.username.clone();
+
+    std::thread::spawn(move || {
+        crate::lua::run_script_threaded(
+            req_tx, reply_rx, event_rx, items, state, stop_flag, username, content,
+        );
+    });
+}
+// === end supervisor ===
             if self.auto_collect
                 && self.collect_timer.elapsed() >= std::time::Duration::from_millis(self.collect_interval)
             {
@@ -2670,38 +2711,42 @@ rid|{}\nplatformID|0,1,1\ndeviceVersion|0\ncountry|jp\nhash|{}\nmac|{}\nwk|{}\nz
                 self.find_path(x, y);
             }
             BotCommand::RunScript { content } => {
-                // Stop any currently running script first.
-                self.script_stop.store(true, Ordering::Relaxed);
-                // Drop old channels so the previous script thread (if any) sees disconnection.
-                self.script_req_rx = None;
-                self.script_reply_tx = None;
-                self.event_tx = None;
+    // Stop any currently running script first.
+    self.script_stop.store(true, Ordering::Relaxed);
+    self.script_req_rx = None;
+    self.script_reply_tx = None;
+    self.event_tx = None;
+    self.script_stop.store(false, Ordering::Relaxed);
 
-                self.script_stop.store(false, Ordering::Relaxed);
+    // SUPERVISOR: aktifkan auto-restart
+    self.script_content = Some(content.clone());
+    self.script_user_stopped = false;
 
-                let (req_tx, req_rx) =
-                    crossbeam_channel::unbounded::<crate::script_channel::ScriptRequest>();
-                let (reply_tx, reply_rx) =
-                    crossbeam_channel::unbounded::<crate::script_channel::ScriptReply>();
-                let (event_tx, event_rx) = crossbeam_channel::bounded::<BotEventRaw>(256);
+    let (req_tx, req_rx) =
+        crossbeam_channel::unbounded::<crate::script_channel::ScriptRequest>();
+    let (reply_tx, reply_rx) =
+        crossbeam_channel::unbounded::<crate::script_channel::ScriptReply>();
+    let (event_tx, event_rx) = crossbeam_channel::bounded::<BotEventRaw>(256);
 
-                self.script_req_rx = Some(req_rx);
-                self.script_reply_tx = Some(reply_tx);
-                self.event_tx = Some(event_tx);
+    self.script_req_rx = Some(req_rx);
+    self.script_reply_tx = Some(reply_tx);
+    self.event_tx = Some(event_tx);
 
-                let items = self.items_dat.clone();
-                let state = self.state.clone();
-                let stop_flag = self.script_stop.clone();
-                let username = self.username.clone();
+    let items = self.items_dat.clone();
+    let state = self.state.clone();
+    let stop_flag = self.script_stop.clone();
+    let username = self.username.clone();
 
-                std::thread::spawn(move || {
-                    crate::lua::run_script_threaded(
-                        req_tx, reply_rx, event_rx, items, state, stop_flag, username, content,
-                    );
-                });
+    std::thread::spawn(move || {
+        crate::lua::run_script_threaded(
+            req_tx, reply_rx, event_rx, items, state, stop_flag, username, content,
+        );
+    });
             }
             BotCommand::StopScript => {
-                self.script_stop.store(true, Ordering::Relaxed);
+    self.script_stop.store(true, Ordering::Relaxed);
+    self.script_user_stopped = true;
+    self.script_content = None;
             }
             BotCommand::Say { text } => {
                 self.say(&text);
