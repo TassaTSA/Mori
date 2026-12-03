@@ -180,11 +180,11 @@ pathfind_target: Option<(u32, u32)>,
 /// Set during pathfinding when the server sends `OnSetPos` so we abandon the current segment and replan.
 pathfind_recalc: bool,
 
-// === SUPERVISOR: auto-restart script kalau Lua thread mati tak terduga ===
+// === SUPERVISOR ===
 script_content: Option<String>,
 script_last_restart: std::time::Instant,
 script_user_stopped: bool,
-// === end supervisor ===
+// === end ===
     /// Configurable delays for bot actions.
     pub delays: BotDelays,
     /// Item database for collision-type lookups.
@@ -755,54 +755,46 @@ rid|{}\nplatformID|0,1,1\ndeviceVersion|0\ncountry|jp\nhash|{}\nmac|{}\nwk|{}\nz
             }
             self.service_once();
             self.drain_script_requests();
-// === SUPERVISOR: auto-restart script jika mati tak terduga ===
+// === SUPERVISOR: restart hanya jika script punya penanda @auto-restart ===
 if !self.script_user_stopped
-    && self.script_content.is_some()
     && self.script_req_rx.is_none()
     && self.script_last_restart.elapsed() >= std::time::Duration::from_secs(2)
 {
-    self.script_last_restart = std::time::Instant::now();
-    let content = self.script_content.clone().unwrap();
-    self.log_console("[Bot] Script died unexpectedly — auto-restarting".to_string());
+    if let Some(content) = self.script_content.clone() {
+        if content.contains("@auto-restart") {
+            self.script_last_restart = std::time::Instant::now();
+            self.log_console("[Bot] Script died — auto-restarting".to_string());
 
-    self.script_stop.store(true, Ordering::Relaxed);
-    self.script_req_rx = None;
-    self.script_reply_tx = None;
-    self.event_tx = None;
-    self.script_stop.store(false, Ordering::Relaxed);
+            self.script_stop.store(true, Ordering::Relaxed);
+            self.script_req_rx = None;
+            self.script_reply_tx = None;
+            self.event_tx = None;
+            self.script_stop.store(false, Ordering::Relaxed);
 
-    let (req_tx, req_rx) =
-        crossbeam_channel::unbounded::<crate::script_channel::ScriptRequest>();
-    let (reply_tx, reply_rx) =
-        crossbeam_channel::unbounded::<crate::script_channel::ScriptReply>();
-    let (event_tx, event_rx) = crossbeam_channel::bounded::<BotEventRaw>(256);
+            let (req_tx, req_rx) =
+                crossbeam_channel::unbounded::<crate::script_channel::ScriptRequest>();
+            let (reply_tx, reply_rx) =
+                crossbeam_channel::unbounded::<crate::script_channel::ScriptReply>();
+            let (event_tx, event_rx) = crossbeam_channel::bounded::<BotEventRaw>(256);
 
-    self.script_req_rx = Some(req_rx);
-    self.script_reply_tx = Some(reply_tx);
-    self.event_tx = Some(event_tx);
+            self.script_req_rx = Some(req_rx);
+            self.script_reply_tx = Some(reply_tx);
+            self.event_tx = Some(event_tx);
 
-    let items = self.items_dat.clone();
-    let state = self.state.clone();
-    let stop_flag = self.script_stop.clone();
-    let username = self.username.clone();
+            let items = self.items_dat.clone();
+            let state = self.state.clone();
+            let stop_flag = self.script_stop.clone();
+            let username = self.username.clone();
 
-    std::thread::spawn(move || {
-        crate::lua::run_script_threaded(
-            req_tx, reply_rx, event_rx, items, state, stop_flag, username, content,
-        );
-    });
-}
-// === end supervisor ===
-            if self.auto_collect
-                && self.collect_timer.elapsed() >= std::time::Duration::from_millis(self.collect_interval)
-            {
-                self.collect_timer = std::time::Instant::now();
-                self.collect(None, None);
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
+            std::thread::spawn(move || {
+                crate::lua::run_script_threaded(
+                    req_tx, reply_rx, event_rx, items, state, stop_flag, username, content,
+                );
+            });
         }
     }
-
+}
+// === end supervisor ===
     /// Sleep for `ms` milliseconds while keeping ENet alive.
     pub fn sleep_ms(&mut self, ms: u64) {
         let deadline = std::time::Instant::now() + std::time::Duration::from_millis(ms);
@@ -2720,7 +2712,7 @@ if !self.script_user_stopped
 
     // SUPERVISOR: aktifkan auto-restart
     self.script_content = Some(content.clone());
-    self.script_user_stopped = false;
+                self.script_user_stopped = false;
 
     let (req_tx, req_rx) =
         crossbeam_channel::unbounded::<crate::script_channel::ScriptRequest>();
