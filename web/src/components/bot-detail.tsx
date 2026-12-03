@@ -420,15 +420,14 @@ function AutoPanel({ botId }: { botId: number }) {
   const toggle = (p: string) =>
     setSel((old) => (old.includes(p) ? old.filter((v) => v !== p) : [...old, p]))
 
-  const start = () => {
+    const start = () => {
     const parsed = parseInt(item, 10)
     const id = Number.isNaN(parsed) ? 0 : parsed
     if (sel.length === 0) { alert('Pilih minimal 1 tile'); return }
     if (mode !== 'break' && id === 0) { alert('Pilih item dulu'); return }
     const wait = Math.max(50, parseInt(delay, 10) || 200)
     const max = Math.max(0, parseInt(rounds, 10) || 0)
-    const lua = `
-local bot = getBot()
+    const lua = `-- @auto-restart
 local pts = {${sel.map((p) => '{' + p + '}').join(',')}}
 local id, wait, max = ${id}, ${wait}, ${max}
 local doPut, doBreak = ${mode !== 'break'}, ${mode !== 'put'}
@@ -448,31 +447,37 @@ local function target(v)
   return v ~= nil and v ~= 0 and v ~= 6 and v ~= 8 and (id == 0 or v == id)
 end
 
-local round = 0
-while max == 0 or round < max do
-  round = round + 1
-  for _, p in ipairs(pts) do
-    local dx, dy = p[1], p[2]
-    if doPut and id ~= 0 and fgAt(dx, dy) == 0 then
-      bot:place(dx, dy, id)
-      for _ = 1, 6 do
-        sleep(wait)
-        local v = fgAt(dx, dy)
-        if v ~= nil and v ~= 0 then break end
+while true do
+  pcall(function()
+    local bot = getBot()
+    if not bot then return end
+    local round = 0
+    while max == 0 or round < max do
+      round = round + 1
+      for _, p in ipairs(pts) do
+        local dx, dy = p[1], p[2]
+        if doPut and id ~= 0 and fgAt(dx, dy) == 0 then
+          bot:place(dx, dy, id)
+          for _ = 1, 6 do
+            sleep(wait)
+            local v = fgAt(dx, dy)
+            if v ~= nil and v ~= 0 then break end
+          end
+        end
+        if doBreak then
+          local n = 0
+          while n < MAX_HITS and target(fgAt(dx, dy)) do
+            bot:hit(dx, dy)
+            n = n + 1
+            sleep(wait)
+          end
+        end
       end
+      sleep(wait)
     end
-    if doBreak then
-      local n = 0
-      while n < MAX_HITS and target(fgAt(dx, dy)) do
-        bot:hit(dx, dy)
-        n = n + 1
-        sleep(wait)
-      end
-    end
-  end
-  sleep(wait)
-end
-`.split('\n').join(String.fromCharCode(10))
+  end)
+  sleep(1000)
+end`
     api.sendCmd(botId, { type: 'run_script', content: lua }).catch(() => {})
   }
 
