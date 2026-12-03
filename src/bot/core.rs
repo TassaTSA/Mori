@@ -148,37 +148,43 @@ pub struct Bot {
     /// Shared state written by the bot and read by the web layer.
     pub state: Arc<RwLock<BotState>>,
     /// Commands sent from the web layer to be executed each tick.
-    cmd_rx: CmdReceiver,
-    /// One-shot callback fired on the next OnDialogRequest.
-    pub temporary_data: TemporaryData,
-    /// Whether the run loop should auto-collect nearby dropped items.
-    pub auto_collect: bool,
-    /// Skip gems (item ID 112) during auto-collect when true.
-    pub ignore_gems: bool,
-    /// Skip essences (item IDs 5024/5026/5028/5030) during auto-collect when true.
-    pub ignore_essences: bool,
-    /// Leave world automatically when a mod is detected via OnSpawn.
-    pub auto_leave_on_mod: bool,
-    /// Send `/ban <name>` when any non-local player spawns.
-    pub auto_ban: bool,
-    /// Whether the bot should automatically reconnect after a disconnect.
-    pub auto_reconnect: bool,
-    /// Delay in ms before reconnecting after a disconnect (default 0).
-    pub reconnect_interval: u64,
-    /// Auto-collect range in tiles (1–5); pixel radius is `tiles × 32`.
-    collect_radius_tiles: u8,
-    /// Item IDs excluded from auto-collect.
-    collect_blacklist: HashSet<u16>,
-    /// Tracks when collect() was last run.
-    collect_timer: std::time::Instant,
-    /// Interval in ms between auto-collect ticks (default 500).
-    collect_interval: u64,
-    /// Skip objects with no reachable A* path during auto-collect.
-    pub collect_path_check: bool,
-    /// While `Some`, we are routing to this tile; `OnSetPos` triggers replanning from server position.
-    pathfind_target: Option<(u32, u32)>,
-    /// Set during pathfinding when the server sends `OnSetPos` so we abandon the current segment and replan.
-    pathfind_recalc: bool,
+cmd_rx: CmdReceiver,
+/// One-shot callback fired on the next OnDialogRequest.
+pub temporary_data: TemporaryData,
+/// Whether the run loop should auto-collect nearby dropped items.
+pub auto_collect: bool,
+/// Skip gems (item ID 112) during auto-collect when true.
+pub ignore_gems: bool,
+/// Skip essences (item IDs 5024/5026/5028/5030) during auto-collect when true.
+pub ignore_essences: bool,
+/// Leave world automatically when a mod is detected via OnSpawn.
+pub auto_leave_on_mod: bool,
+/// Send `/ban <name>` when any non-local player spawns.
+pub auto_ban: bool,
+/// Whether the bot should automatically reconnect after a disconnect.
+pub auto_reconnect: bool,
+/// Delay in ms before reconnecting after a disconnect (default 0).
+pub reconnect_interval: u64,
+/// Auto-collect range in tiles (1–5); pixel radius is `tiles × 32`.
+collect_radius_tiles: u8,
+/// Item IDs excluded from auto-collect.
+collect_blacklist: HashSet<u16>,
+/// Tracks when collect() was last run.
+collect_timer: std::time::Instant,
+/// Interval in ms between auto-collect ticks (default 500).
+collect_interval: u64,
+/// Skip objects with no reachable A* path during auto-collect.
+pub collect_path_check: bool,
+/// While `Some`, we are routing to this tile; `OnSetPos` triggers replanning from server position.
+pathfind_target: Option<(u32, u32)>,
+/// Set during pathfinding when the server sends `OnSetPos` so we abandon the current segment and replan.
+pathfind_recalc: bool,
+
+// === SUPERVISOR: auto-restart script kalau Lua thread mati tak terduga ===
+script_content: Option<String>,
+script_last_restart: std::time::Instant,
+script_user_stopped: bool,
+// === end supervisor ===
     /// Configurable delays for bot actions.
     pub delays: BotDelays,
     /// Item database for collision-type lookups.
