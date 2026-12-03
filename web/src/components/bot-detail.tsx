@@ -176,7 +176,7 @@ export function BotDetail({ bot }: { bot: LiveBot }) {
           value="console"
           className="flex-1 overflow-hidden m-0 p-4 flex flex-col"
         >
-          <ConsoleTab lines={bot.console} />
+          <ConsoleTab lines={bot.console} botId={bot.id} />
         </TabsContent>
 
         <TabsContent
@@ -200,6 +200,400 @@ export function BotDetail({ bot }: { bot: LiveBot }) {
 }
 
 // ── Overview tab ────────────────────────────────────────────────────────────
+
+function ItemPicker({ placeholder, value, onPick }: { placeholder: string; value: string; onPick: (id: string) => void }) {
+  const [q, setQ] = useState('')
+  const [results, setResults] = useState<{ id: number; name: string }[]>([])
+  const [label, setLabel] = useState('')
+  useEffect(() => {
+    if (value === '' || label !== '') return
+    api.getItems(1, value)
+      .then((p) => setLabel(p.items.find((i) => String(i.id) === value)?.name ?? ''))
+      .catch(() => {})
+  }, [value, label])
+
+  useEffect(() => {
+    const term = q.trim()
+    if (term.length < 2 && !/^\d+$/.test(term)) {
+      setResults([])
+      return
+    }
+    const t = setTimeout(() => {
+      api.getItems(1, term)
+        .then((p) => setResults(p.items.slice(0, 8).map((i) => ({ id: i.id, name: i.name }))))
+        .catch(() => setResults([]))
+    }, 300)
+    return () => clearTimeout(t)
+  }, [q])
+
+  return (
+    <div className="space-y-1">
+      <Input className="h-7 text-xs" placeholder={placeholder} value={q} onChange={(e) => setQ(e.target.value)} />
+      {label && value !== '' && (
+        <div className="flex items-center justify-between text-[11px] text-blue-400">
+          <span>Selected: {label} (#{value})</span>
+          <button className="text-muted-foreground hover:text-foreground" onClick={() => { onPick(''); setLabel('') }}>x</button>
+        </div>
+      )}
+      {results.length > 0 && (
+        <div className="rounded border border-border bg-background max-h-40 overflow-auto">
+          {results.map((r) => (
+            <button
+              key={r.id}
+              className="block w-full text-left px-2 py-1 text-xs hover:bg-accent"
+              onClick={() => { onPick(String(r.id)); setLabel(r.name); setQ(''); setResults([]) }}
+            >
+              {r.name} <span className="text-muted-foreground">#{r.id}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function PatternPanel({ botId }: { botId: number; posX: number; posY: number }) {
+  const R = 4
+  const [sel, setSel] = useState<Set<string>>(() => {
+    try { return new Set<string>(JSON.parse(localStorage.getItem('mori.pat.' + botId) || '[]')) } catch { return new Set<string>() }
+  })
+  useEffect(() => {
+    try { localStorage.setItem('mori.pat.' + botId, JSON.stringify([...sel])) } catch { /* abaikan */ }
+  }, [botId, sel])
+  const [putItem, setPutItem] = usePersist('mori.pat.' + botId + '.put', '')
+  const [breakItem, setBreakItem] = usePersist('mori.pat.' + botId + '.break', '')
+  const [hits, setHits] = usePersist('mori.pat.' + botId + '.hits', '50')
+
+  const offsets: number[] = []
+  for (let i = -R; i <= R; i++) offsets.push(i)
+
+  const toggle = (dx: number, dy: number) => {
+    if (dx === 0 && dy === 0) return
+    const k = dx + ',' + dy
+    setSel((prev) => {
+      const n = new Set(prev)
+      if (n.has(k)) n.delete(k)
+      else n.add(k)
+      return n
+    })
+  }
+
+  const selectAll = () => {
+    const n = new Set<string>()
+    for (const dy of offsets) for (const dx of offsets) if (dx !== 0 || dy !== 0) n.add(dx + ',' + dy)
+    setSel(n)
+  }
+
+  const points = () => {
+    const out: number[][] = []
+    sel.forEach((k) => {
+      const [dx, dy] = k.split(',').map(Number)
+      out.push([dx, dy])
+    })
+    return out
+  }
+
+  const run = (content: string) =>
+    api.sendCmd(botId, { type: 'run_script', content }).catch((e) => alert('Gagal kirim script: ' + e))
+
+  const luaHelpers =
+    'local bot = getBot()\n' +
+    'local function fgAt(dx, dy)\n' +
+    '  local me = getLocal()\n' +
+    '  if not me then return nil end\n' +
+    '  local x = math.floor(me.posx / 32) + dx\n' +
+    '  local y = math.floor(me.posy / 32) + dy\n' +
+    '  if x < 0 or y < 0 then return nil end\n' +
+    '  local t = getTile(x, y)\n' +
+    '  return t and t.fg\n' +
+    'end\n'
+
+  const ptsLua = (pts: number[][]) =>
+    'local pts = {' + pts.map((p) => '{' + p.join(',') + '}').join(',') + '}\n'
+
+  const doPut = () => {
+    const it = parseInt(putItem, 10)
+    const pts = points()
+    if (Number.isNaN(it)) { alert('Pilih item yang mau di-put dulu'); return }
+    if (pts.length === 0) { alert('Pilih minimal 1 tile (kotak merah)'); return }
+    run(
+      luaHelpers + ptsLua(pts) +
+      'for _, p in ipairs(pts) do\n' +
+      '  if fgAt(p[1], p[2]) == 0 then\n' +
+      '    bot:place(p[1], p[2], ' + it + ')\n' +
+      '    sleep(200)\n' +
+      '  end\n' +
+      'end'
+    )
+  }
+
+  const doBreak = () => {
+    const pts = points()
+    if (pts.length === 0) { alert('Pilih minimal 1 tile (kotak merah)'); return }
+    const n = Math.min(200, Math.max(1, parseInt(hits, 10) || 1))
+    const bi = parseInt(breakItem, 10)
+    const want = Number.isNaN(bi) ? 0 : bi
+    run(
+      luaHelpers + ptsLua(pts) +
+      'local want = ' + want + '\n' +
+      'for _, p in ipairs(pts) do\n' +
+      '  for i = 1, ' + n + ' do\n' +
+      '    local v = fgAt(p[1], p[2])\n' +
+      '    if v == nil or v == 0 or v == 6 or v == 8 then break end\n' +
+      '    if want ~= 0 and v ~= want then break end\n' +
+      '    bot:hit(p[1], p[2])\n' +
+      '    sleep(200)\n' +
+      '  end\n' +
+      'end'
+    )
+  }
+
+  return (
+    <div className="space-y-2">
+      <div className="grid grid-cols-9 gap-0.5 w-fit mx-auto">
+        {offsets.map((dy) =>
+          offsets.map((dx) => {
+            const center = dx === 0 && dy === 0
+            const on = sel.has(dx + ',' + dy)
+            const cls = center
+              ? 'bg-primary'
+              : on
+              ? 'bg-red-500/80 border-red-400'
+              : 'bg-muted hover:bg-accent'
+            return (
+              <button
+                key={dx + ',' + dy}
+                className={'h-6 w-6 rounded border border-border ' + cls}
+                onClick={() => toggle(dx, dy)}
+              />
+            )
+          })
+        )}
+      </div>
+      <div className="text-[10px] text-muted-foreground text-center">
+        Tengah = posisi bot. Dipilih: {sel.size} tile
+      </div>
+      <div className="flex gap-1">
+        <Button size="sm" variant="outline" className="h-7 text-xs px-2" onClick={selectAll}>Semua</Button>
+        <Button size="sm" variant="outline" className="h-7 text-xs px-2" onClick={() => setSel(new Set())}>Kosongkan</Button>
+      </div>
+      <div className="text-xs font-medium">Put Item</div>
+      <ItemPicker placeholder="Cari item untuk di-put" value={putItem} onPick={setPutItem} />
+      <Button size="sm" className="h-7 text-xs px-2 w-full" onClick={doPut}>Put</Button>
+      <div className="text-xs font-medium">Break Item (opsional)</div>
+      <ItemPicker placeholder="Cari item yang di-break" value={breakItem} onPick={setBreakItem} />
+      <div className="flex gap-1">
+        <Input className="h-7 text-xs w-16" placeholder="Hit x" value={hits} onChange={(e) => setHits(e.target.value)} />
+        <Button size="sm" className="h-7 text-xs px-2 flex-1" onClick={doBreak}>Break</Button>
+      </div>
+      <Button size="sm" variant="outline" className="h-7 text-xs px-2 w-full" onClick={() => api.sendCmd(botId, { type: 'stop_script' }).catch(() => {})}>Stop</Button>
+    </div>
+  )
+}
+
+function usePersist<T>(key: string, init: T) {
+  const [v, setV] = useState<T>(() => {
+    try {
+      const r = localStorage.getItem(key)
+      return r === null ? init : (JSON.parse(r) as T)
+    } catch {
+      return init
+    }
+  })
+  useEffect(() => {
+    try { localStorage.setItem(key, JSON.stringify(v)) } catch { /* abaikan */ }
+  }, [key, v])
+  return [v, setV] as const
+}
+
+function AutoPanel({ botId }: { botId: number }) {
+  const k = 'mori.auto.' + botId + '.'
+  const [mode, setMode] = usePersist(k + 'mode', 'both')
+  const [item, setItem] = usePersist(k + 'item', '')
+  const [sel, setSel] = usePersist<string[]>(k + 'sel', ['1,0'])
+  const [delay, setDelay] = usePersist(k + 'delay', '200')
+  const [rounds, setRounds] = usePersist(k + 'rounds', '0')
+  const [chat, setChat] = useState('')
+  const offs = [-2, -1, 0, 1, 2]
+  const modes = [['put', 'Put Only'], ['break', 'Break Only'], ['both', 'Put & Break']]
+
+  const toggle = (p: string) =>
+    setSel((old) => (old.includes(p) ? old.filter((v) => v !== p) : [...old, p]))
+
+  const start = () => {
+    const parsed = parseInt(item, 10)
+    const id = Number.isNaN(parsed) ? 0 : parsed
+    if (sel.length === 0) { alert('Pilih minimal 1 tile'); return }
+    if (mode !== 'break' && id === 0) { alert('Pilih item dulu'); return }
+    const wait = Math.max(50, parseInt(delay, 10) || 200)
+    const max = Math.max(0, parseInt(rounds, 10) || 0)
+    const lua = `
+local bot = getBot()
+local pts = {${sel.map((p) => '{' + p + '}').join(',')}}
+local id, wait, max = ${id}, ${wait}, ${max}
+local doPut, doBreak = ${mode !== 'break'}, ${mode !== 'put'}
+local MAX_HITS = 80
+
+local function fgAt(dx, dy)
+  local me = getLocal()
+  if not me then return nil end
+  local x = math.floor(me.posx / 32) + dx
+  local y = math.floor(me.posy / 32) + dy
+  if x < 0 or y < 0 then return nil end
+  local t = getTile(x, y)
+  return t and t.fg
+end
+
+local function target(v)
+  return v ~= nil and v ~= 0 and v ~= 6 and v ~= 8 and (id == 0 or v == id)
+end
+
+local round = 0
+while max == 0 or round < max do
+  round = round + 1
+  for _, p in ipairs(pts) do
+    local dx, dy = p[1], p[2]
+    if doPut and id ~= 0 and fgAt(dx, dy) == 0 then
+      bot:place(dx, dy, id)
+      for _ = 1, 6 do
+        sleep(wait)
+        local v = fgAt(dx, dy)
+        if v ~= nil and v ~= 0 then break end
+      end
+    end
+    if doBreak then
+      local n = 0
+      while n < MAX_HITS and target(fgAt(dx, dy)) do
+        bot:hit(dx, dy)
+        n = n + 1
+        sleep(wait)
+      end
+    end
+  end
+  sleep(wait)
+end
+`.split('\n').join(String.fromCharCode(10))
+    api.sendCmd(botId, { type: 'run_script', content: lua }).catch(() => {})
+  }
+
+  const halt = () => api.sendCmd(botId, { type: 'stop_script' }).catch(() => {})
+
+  const say = () => {
+    const text = chat.trim()
+    if (!text) return
+    api.sendCmd(botId, { type: 'say', text }).catch(() => {})
+    setChat('')
+  }
+
+  return (
+    <div className="space-y-2">
+      <div className="flex gap-1">
+        {modes.map(([m, name]) => (
+          <Button key={m} size="sm" variant={mode === m ? 'default' : 'outline'} className="h-8 text-[11px] flex-1 px-1" onClick={() => setMode(m)}>{name}</Button>
+        ))}
+      </div>
+      <ItemPicker placeholder={mode === 'break' ? 'Filter block (opsional)...' : 'Cari block...'} value={item} onPick={setItem} />
+      <div className="grid grid-cols-5 gap-0.5 w-fit mx-auto">
+        {offs.map((dy) =>
+          offs.map((dx) => {
+            const p = dx + ',' + dy
+            const cls = dx === 0 && dy === 0 ? 'bg-primary' : sel.includes(p) ? 'bg-red-500' : 'bg-muted'
+            return (
+              <button key={p} disabled={dx === 0 && dy === 0} className={'h-7 w-7 rounded border border-border ' + cls} onClick={() => toggle(p)} />
+            )
+          })
+        )}
+      </div>
+      <div className="flex gap-2 text-[11px] text-muted-foreground">
+        <label className="flex-1">Delay (ms)
+          <Input className="h-8 text-xs" inputMode="numeric" value={delay} onChange={(e) => setDelay(e.target.value)} />
+        </label>
+        <label className="flex-1">Ulang (0 = terus)
+          <Input className="h-8 text-xs" inputMode="numeric" value={rounds} onChange={(e) => setRounds(e.target.value)} />
+        </label>
+      </div>
+      <div className="flex gap-1">
+        <Button size="sm" className="h-8 text-xs flex-1" onClick={start}>Start</Button>
+        <Button size="sm" variant="outline" className="h-8 text-xs flex-1" onClick={halt}>Stop</Button>
+      </div>
+      <div className="flex gap-1">
+        <Input className="h-8 text-xs" placeholder="Chat..." value={chat} onChange={(e) => setChat(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && say()} />
+        <Button size="sm" className="h-8 text-xs px-3" onClick={say}>Send</Button>
+      </div>
+    </div>
+  )
+}
+
+function ActionInput({ botId }: { botId: number }) {
+  const [x, setX] = useState('')
+  const [y, setY] = useState('')
+  const [x2, setX2] = useState('')
+  const [item, setItem] = useState('')
+  const [times, setTimes] = useState('1')
+
+  const send = (cmd: Parameters<typeof api.sendCmd>[1]) =>
+    api.sendCmd(botId, cmd).catch(() => {})
+
+  const num = (v: string) => parseInt(v, 10)
+
+  const range = () => {
+    const a = num(x)
+    const ny = num(y)
+    if (Number.isNaN(a) || Number.isNaN(ny)) return null
+    const b = x2.trim() === '' ? a : num(x2)
+    if (Number.isNaN(b)) return null
+    return { y: ny, from: Math.min(a, b), to: Math.max(a, b) }
+  }
+
+  const runLua = (content: string) => send({ type: 'run_script', content })
+
+  const doHit = () => {
+    const r = range()
+    if (!r) return
+    const n = Math.max(1, num(times) || 1)
+    runLua(
+      'local bot = getBot()\n' +
+      'for x = ' + r.from + ', ' + r.to + ' do\n' +
+      '  for i = 1, ' + n + ' do\n' +
+      '    local me = getLocal()\n    bot:hit(x - math.floor(me.posx / 32), ' + r.y + ' - math.floor(me.posy / 32))\n' +
+      '    sleep(bot.place_delay)\n' +
+      '  end\n' +
+      'end'
+    )
+  }
+
+  const doPlace = () => {
+    const r = range()
+    const it = num(item)
+    if (!r || Number.isNaN(it)) return
+    runLua(
+      'local bot = getBot()\n' +
+      'for x = ' + r.from + ', ' + r.to + ' do\n' +
+      '  local me = getLocal()\n  bot:place(x - math.floor(me.posx / 32), ' + r.y + ' - math.floor(me.posy / 32), ' + it + ')\n' +
+      '  sleep(bot.place_delay)\n' +
+      'end'
+    )
+  }
+
+  return (
+    <div className="mb-2 space-y-1">
+      <div className="flex gap-1">
+        <Input className="h-7 text-xs w-14" placeholder="X" value={x} onChange={(e) => setX(e.target.value)} />
+        <Input className="h-7 text-xs w-14" placeholder="Y" value={y} onChange={(e) => setY(e.target.value)} />
+        <Input className="h-7 text-xs w-16" placeholder="s/d X" value={x2} onChange={(e) => setX2(e.target.value)} />
+      </div>
+      <div className="flex gap-1">
+        <Input className="h-7 text-xs w-20" placeholder="Item ID" value={item} onChange={(e) => setItem(e.target.value)} />
+        <Input className="h-7 text-xs w-14" placeholder="Hit x" value={times} onChange={(e) => setTimes(e.target.value)} />
+      </div>
+      <div className="flex gap-1">
+        <Button size="sm" className="h-7 text-xs px-2" onClick={doHit}>Punch</Button>
+        <Button size="sm" className="h-7 text-xs px-2" onClick={doPlace}>Place</Button>
+        <Button size="sm" variant="outline" className="h-7 text-xs px-2" onClick={() => send({ type: 'stop_script' })}>Stop</Button>
+      </div>
+    </div>
+  )
+}
 
 function WarpInput({ botId }: { botId: number }) {
   const [worldName, setWorldName] = useState('')
@@ -312,7 +706,13 @@ function OverviewTab({ bot }: { bot: LiveBot }) {
 
         <Section label="Movement">
           <WarpInput botId={bot.id} />
+          <ActionInput botId={bot.id} />
           <DPad botId={bot.id} />
+        </Section>
+
+        <Section label="Put & Break">
+          <PatternPanel key={bot.id} botId={bot.id} posX={bot.pos_x} posY={bot.pos_y} />
+          <AutoPanel key={bot.id} botId={bot.id} />
         </Section>
 
         <Section
@@ -521,7 +921,16 @@ function AutoCollectRangePanel({
 
 // ── Console tab ─────────────────────────────────────────────────────────────
 
-function ConsoleTab({ lines }: { lines: string[] }) {
+function ConsoleTab({ lines, botId }: { lines: string[]; botId: number }) {
+  const [chat, setChat] = useState("");
+
+  const sendChat = () => {
+    const t = chat.trim();
+    if (!t) return;
+    api.sendCmd(botId, { type: "say", text: t }).catch(() => {});
+    setChat("");
+  };
+
   const bottomRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -529,6 +938,7 @@ function ConsoleTab({ lines }: { lines: string[] }) {
   }, [lines]);
 
   return (
+    <>
     <ScrollArea className="flex-1 min-h-0 rounded border border-border bg-background p-3 font-mono text-[12px] leading-relaxed">
       {lines.length === 0 ? (
         <span className="text-muted-foreground">No output yet.</span>
@@ -543,6 +953,19 @@ function ConsoleTab({ lines }: { lines: string[] }) {
       )}
       <div ref={bottomRef} />
     </ScrollArea>
+    <div className="flex gap-1 mt-2">
+      <Input
+        className="h-8 text-xs"
+        placeholder="Chat..."
+        value={chat}
+        onChange={(e) => setChat(e.target.value)}
+        onKeyDown={(e) => e.key === "Enter" && sendChat()}
+      />
+      <Button size="sm" className="h-8 text-xs px-3" onClick={sendChat}>
+        Send
+      </Button>
+    </div>
+    </>
   );
 }
 

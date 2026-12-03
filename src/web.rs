@@ -249,6 +249,9 @@ enum CmdRequest {
     Reconnect,
     AcceptAccess,
     Warp { name: String, id: String },
+    Say { text: String },
+    Place { x: i32, y: i32, item: u32 },
+    Hit { x: i32, y: i32 },
 }
 
 #[derive(Deserialize)]
@@ -358,6 +361,9 @@ async fn bot_cmd(
         CmdRequest::Reconnect => BotCommand::Reconnect,
         CmdRequest::AcceptAccess => BotCommand::AcceptAccess,
         CmdRequest::Warp { name, id } => BotCommand::Warp { name, id },
+        CmdRequest::Say { text } => BotCommand::Say { text },
+        CmdRequest::Place { x, y, item } => BotCommand::Place { x, y, item },
+        CmdRequest::Hit { x, y } => BotCommand::Hit { x, y },
     };
     if s.manager.lock().unwrap().send_cmd(id, cmd) {
         StatusCode::NO_CONTENT
@@ -511,10 +517,17 @@ pub async fn serve(manager: SharedManager, ws_tx: WsTx) {
         .with_state(state)
         .fallback_service(ServeDir::new(&dist).fallback(ServeFile::new(dist.join("index.html"))));
 
+<<<<<<< HEAD
         let port = std::env::var("PORT").unwrap_or_else(|_| "3000".to_string());
     let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{}", port)).await.unwrap();
     println!("Dashboard  http://localhost:{}", port);
     println!("WebSocket  ws://localhost:{}/ws", port);
     println!("API        http://localhost:{}/bots", port);
+=======
+    let listener = tokio::net::TcpListener::bind("0.0.0.0:3001").await.unwrap();
+    println!("Dashboard  http://localhost:3001");
+    println!("WebSocket  ws://localhost:3001/ws");
+    println!("API        http://localhost:3001/bots");
+>>>>>>> 8ed2cf0 (feat: fitur baru dari clone termux)
     axum::serve(listener, app).await.unwrap();
 }

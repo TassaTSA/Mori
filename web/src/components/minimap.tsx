@@ -234,9 +234,15 @@ function MinimapInner({ bot }: { bot: LiveBot }) {
   const setItemsMap = useSetAtom(itemsMapAtom)
   const [tooltip, setTooltip] = useState<TooltipState | null>(null)
   const [items, setItems] = useState<ItemRecord[]>([])
-  const [useTileManager, setUseTileManager] = useState(false)
+  const [useTileManager, setUseTileManager] = useState(() => {
+    try { return localStorage.getItem('mori.minimap.sprites') === '1' } catch { return false }
+  })
+  useEffect(() => {
+    try { localStorage.setItem('mori.minimap.sprites', useTileManager ? '1' : '0') } catch { /* abaikan */ }
+  }, [useTileManager])
   const [loadingProgress, setLoadingProgress] = useState<{ current: number; total: number; stage: 'loading' | 'decoding' } | null>(null)
   const [currentZoom, setCurrentZoom] = useState(3)
+  const [pixiReady, setPixiReady] = useState(false)
   const appRef = useRef<Application | null>(null)
   const layersRef = useRef<{
     tiles: Container
@@ -731,6 +737,7 @@ function MinimapInner({ bot }: { bot: LiveBot }) {
       botGfx.rect(b.pos_x * TILE_PX + (TILE_PX - CHAR_PX) / 2, (b.pos_y + 1) * TILE_PX - CHAR_PX, CHAR_PX, CHAR_PX).fill(0xef4444)
 
       centerOnBot()
+      setPixiReady(true)
     })
 
     return () => {
@@ -776,7 +783,7 @@ function MinimapInner({ bot }: { bot: LiveBot }) {
       previousTilesRef.current = bot.tiles
       centerOnBot()
     }
-  }, [bot.tiles, bot.world_width, bot.world_height, itemColors, useTileManager, items, centerOnBot])
+  }, [bot.tiles, bot.world_width, bot.world_height, itemColors, useTileManager, items, centerOnBot, pixiReady])
 
   useEffect(() => {
     const layers = layersRef.current
