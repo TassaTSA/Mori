@@ -511,9 +511,10 @@ pub async fn serve(manager: SharedManager, ws_tx: WsTx) {
         .with_state(state)
         .fallback_service(ServeDir::new(&dist).fallback(ServeFile::new(dist.join("index.html"))));
 
-    let listener = tokio::net::TcpListener::bind("0.0.0.0:3000").await.unwrap();
-    println!("Dashboard  http://localhost:3000");
-    println!("WebSocket  ws://localhost:3000/ws");
-    println!("API        http://localhost:3000/bots");
+        let port = std::env::var("PORT").unwrap_or_else(|_| "3000".to_string());
+    let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{}", port)).await.unwrap();
+    println!("Dashboard  http://localhost:{}", port);
+    println!("WebSocket  ws://localhost:{}/ws", port);
+    println!("API        http://localhost:{}/bots", port);
     axum::serve(listener, app).await.unwrap();
 }
