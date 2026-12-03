@@ -281,31 +281,31 @@ impl LuaUserData for BotProxy {
         // ── State queries ──────────────────────────────────────────────────────
         methods.add_method("isInWorld", |_, p, name: Option<String>| {
             match p.request(Req::IsInWorld { name }) { Rep::Bool(v) => Ok(v), _ => Ok(false) }
-        })?;
+        });
 
         methods.add_method("isInTile", |_, p, (x, y): (u32, u32)| {
             match p.request(Req::IsInTile { x, y }) { Rep::Bool(v) => Ok(v), _ => Ok(false) }
-        })?;
+        });
 
         // ── Network ────────────────────────────────────────────────────────────
         methods.add_method("connect", |_, p, ()| {
-            p.request(Req::Reconnect)?;
+            p.request(Req::Reconnect);
             Ok(true)
         });
 
         methods.add_method("disconnect", |_, p, ()| {
-            p.request(Req::Disconnect)?;
+            p.request(Req::Disconnect);
             Ok(())
         });
 
         methods.add_method("sendRaw", |_, p, pkt: LuaAnyUserData| {
             let pkt = pkt.borrow::<LuaGameUpdatePacket>()?.0.clone();
-            p.request(Req::SendRaw { pkt })?;
+            p.request(Req::SendRaw { pkt });
             Ok(())
         });
 
         methods.add_method("sendPacket", |_, p, (ptype, text): (u8, String)| {
-            p.request(Req::SendPacket { ptype, text })?;
+            p.request(Req::SendPacket { ptype, text });
             Ok(())
         });
 
@@ -316,17 +316,17 @@ impl LuaUserData for BotProxy {
         });
 
         methods.add_method("say", |_, p, text: String| {
-            p.request(Req::Say { text })?;
+            p.request(Req::Say { text });
             Ok(())
         });
 
         methods.add_method("leaveWorld", |_, p, ()| {
-            p.request(Req::LeaveWorld)?;
+            p.request(Req::LeaveWorld);
             Ok(())
         });
 
         methods.add_method("respawn", |_, p, ()| {
-            p.request(Req::Respawn)?;
+            p.request(Req::Respawn);
             Ok(())
         });
 
