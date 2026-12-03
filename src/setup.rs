@@ -204,17 +204,13 @@ pub fn init() {
     // 1. Check latest game version
     match fetch_latest_game_version(&agent) {
         Ok(v) => {
-<<<<<<< HEAD
             let game_version =
-                std::env::var("GAME_VERSION").unwrap_or(v);
+                std::env::var("GAME_VERSION").unwrap_or_else(|_| "5.62".to_string());
+            let _ = v;
 
             println!("[Setup] Using Growtopia version: {}", game_version);
 
             current_config.game_version = game_version;
-=======
-            println!("[Setup] Latest Growtopia version: {}", v);
-            current_config.game_version = "5.62".to_string(); let _ = v;
->>>>>>> 8ed2cf0 (feat: fitur baru dari clone termux)
         }
         Err(e) => {
             eprintln!(
