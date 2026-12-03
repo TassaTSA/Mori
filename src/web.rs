@@ -440,23 +440,30 @@ async fn handle_socket(
 
 async fn growtopia_cdn(Path(path): Path<String>) -> Response {
     let url = format!("https://growserver-cache.netlify.app/{}", path);
-    match tokio::task::spawn_blocking(move || ureq::get(&url).call()).await {
-        Ok(Ok(resp)) => {
-            let content_type = resp.headers()
-                .get("content-type")
-                .and_then(|v| v.to_str().ok())
-                .unwrap_or("application/octet-stream")
-                .to_owned();
-            let bytes = match resp.into_body().read_to_vec() {
-                Ok(b) => b,
-                Err(_) => return StatusCode::BAD_GATEWAY.into_response(),
-            };
-            Response::builder()
-                .header("content-type", content_type)
-                .body(Body::from(bytes))
-                .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
-        }
-        Ok(Err(_)) | Err(_) => StatusCode::BAD_GATEWAY.into_response(),
+
+    let resp = match tokio::task::spawn_blocking(move || ureq::get(&url).call()).await {
+        Ok(Ok(r)) => r,
+        _ => return StatusCode::BAD_GATEWAY.into_response(),
+    };
+
+    let content_type = resp
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("application/octet-stream")
+        .to_owned();
+
+    let bytes = match resp.into_body().read_to_vec() {
+        Ok(b) => b,
+        Err(_) => return StatusCode::BAD_GATEWAY.into_response(),
+    };
+
+    match Response::builder()
+        .header("content-type", content_type)
+        .body(Body::from(bytes))
+    {
+        Ok(r) => r,
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
 }
 
