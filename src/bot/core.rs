@@ -1676,6 +1676,8 @@ pub fn sleep_ms(&mut self, ms: u64) {
                     } else {
                         tile.bg_item_id = 0;
                     }
+                } else if self.items_dat.find_by_id(item_id as u32).map_or(false, |i| i.action_type == 18) {
+                    tile.bg_item_id = item_id;
                 } else {
                     tile.fg_item_id = item_id;
                 }
@@ -1700,6 +1702,10 @@ pub fn sleep_ms(&mut self, ms: u64) {
                 fg,
                 bg,
             });
+        }
+        if pkt.net_id == self.local.net_id && item_id != 18 && item_id != 32 {
+            self.inventory.sub_item(item_id, 1);
+            self.emit_inventory_update();
         }
         self.log_console(format!("[Bot] TileChange ({x},{y}) item={item_id}"));
     }
@@ -1830,7 +1836,7 @@ pub fn sleep_ms(&mut self, ms: u64) {
             ));
         } else {
             // animation_type != 0
-            let amount = pkt.jump_count;
+            let amount = pkt.animation_type;
             self.inventory.add_item(item_id, amount);
             self.log_console(format!(
                 "[Bot] ModifyItemInventory item={item_id} +{amount}"
@@ -2159,6 +2165,27 @@ pub fn sleep_ms(&mut self, ms: u64) {
             return;
         }
 
+        if !is_punch && item_id != 32 {
+            if tile_x < 0 || tile_y < 0 {
+                return;
+            }
+            let is_bg = self.items_dat
+                .find_by_id(item_id)
+                .map_or(false, |i| i.action_type == 18);
+            if let Some(w) = self.world.as_ref() {
+                if tile_x as u32 >= w.tile_map.width {
+                    return;
+                }
+                let idx = (tile_y as u32 * w.tile_map.width + tile_x as u32) as usize;
+                if let Some(t) = w.tile_map.tiles.get(idx) {
+                    let terisi = if is_bg { t.bg_item_id != 0 } else { t.fg_item_id != 0 };
+                    if terisi {
+                        return;
+                    }
+                }
+            }
+        }
+
         let mut pkt = GameUpdatePacket {
             packet_type: GamePacketType::TileChangeRequest,
             vector_x: self.pos_x,
@@ -2182,10 +2209,6 @@ pub fn sleep_ms(&mut self, ms: u64) {
         self.send_game_packet(&pkt, true);
         self.sleep_ms(self.delays.place_ms);
 
-        if !is_punch && item_id != 18 && item_id != 32 {
-            self.inventory.sub_item(item_id as u16, 1);
-            self.emit_inventory_update();
-        }
     }
 
     pub fn punch(&mut self, offset_x: i32, offset_y: i32) {
