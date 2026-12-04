@@ -422,12 +422,16 @@ rid|{rid}\nplatformID|0,1,1\ndeviceVersion|0\ncountry|jp\nhash|{hash}\nmac|{mac}
             server_data.meta,
         );
 
+        log_fn("[Bot] validating ltoken...".to_string());
         let ltoken = match check_token(&ltoken, &login_data, proxy_url_ref) {
             Ok(new_token) => {
-                log_fn(format!("[Bot] ltoken validated successfully"));
+                log_fn("[Bot] ltoken validated successfully".to_string());
                 new_token
             }
-            Err(e) => panic!("[Bot] ltoken validation failed: {e} — stopping"),
+            Err(e) => {
+                log_fn(format!("[Bot] ltoken validation failed: {e}"));
+                panic!("[Bot] ltoken validation failed: {e} — stopping")
+            }
         };
 
         let addr: SocketAddr = format!("{}:{}", server_data.server, server_data.port)
