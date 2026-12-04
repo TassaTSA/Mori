@@ -148,43 +148,37 @@ pub struct Bot {
     /// Shared state written by the bot and read by the web layer.
     pub state: Arc<RwLock<BotState>>,
     /// Commands sent from the web layer to be executed each tick.
-cmd_rx: CmdReceiver,
-/// One-shot callback fired on the next OnDialogRequest.
-pub temporary_data: TemporaryData,
-/// Whether the run loop should auto-collect nearby dropped items.
-pub auto_collect: bool,
-/// Skip gems (item ID 112) during auto-collect when true.
-pub ignore_gems: bool,
-/// Skip essences (item IDs 5024/5026/5028/5030) during auto-collect when true.
-pub ignore_essences: bool,
-/// Leave world automatically when a mod is detected via OnSpawn.
-pub auto_leave_on_mod: bool,
-/// Send `/ban <name>` when any non-local player spawns.
-pub auto_ban: bool,
-/// Whether the bot should automatically reconnect after a disconnect.
-pub auto_reconnect: bool,
-/// Delay in ms before reconnecting after a disconnect (default 0).
-pub reconnect_interval: u64,
-/// Auto-collect range in tiles (1–5); pixel radius is `tiles × 32`.
-collect_radius_tiles: u8,
-/// Item IDs excluded from auto-collect.
-collect_blacklist: HashSet<u16>,
-/// Tracks when collect() was last run.
-collect_timer: std::time::Instant,
-/// Interval in ms between auto-collect ticks (default 500).
-collect_interval: u64,
-/// Skip objects with no reachable A* path during auto-collect.
-pub collect_path_check: bool,
-/// While `Some`, we are routing to this tile; `OnSetPos` triggers replanning from server position.
-pathfind_target: Option<(u32, u32)>,
-/// Set during pathfinding when the server sends `OnSetPos` so we abandon the current segment and replan.
-pathfind_recalc: bool,
-
-// === SUPERVISOR ===
-script_content: Option<String>,
-script_last_restart: std::time::Instant,
-script_user_stopped: bool,
-// === end ===
+    cmd_rx: CmdReceiver,
+    /// One-shot callback fired on the next OnDialogRequest.
+    pub temporary_data: TemporaryData,
+    /// Whether the run loop should auto-collect nearby dropped items.
+    pub auto_collect: bool,
+    /// Skip gems (item ID 112) during auto-collect when true.
+    pub ignore_gems: bool,
+    /// Skip essences (item IDs 5024/5026/5028/5030) during auto-collect when true.
+    pub ignore_essences: bool,
+    /// Leave world automatically when a mod is detected via OnSpawn.
+    pub auto_leave_on_mod: bool,
+    /// Send `/ban <name>` when any non-local player spawns.
+    pub auto_ban: bool,
+    /// Whether the bot should automatically reconnect after a disconnect.
+    pub auto_reconnect: bool,
+    /// Delay in ms before reconnecting after a disconnect (default 0).
+    pub reconnect_interval: u64,
+    /// Auto-collect range in tiles (1–5); pixel radius is `tiles × 32`.
+    collect_radius_tiles: u8,
+    /// Item IDs excluded from auto-collect.
+    collect_blacklist: HashSet<u16>,
+    /// Tracks when collect() was last run.
+    collect_timer: std::time::Instant,
+    /// Interval in ms between auto-collect ticks (default 500).
+    collect_interval: u64,
+    /// Skip objects with no reachable A* path during auto-collect.
+    pub collect_path_check: bool,
+    /// While `Some`, we are routing to this tile; `OnSetPos` triggers replanning from server position.
+    pathfind_target: Option<(u32, u32)>,
+    /// Set during pathfinding when the server sends `OnSetPos` so we abandon the current segment and replan.
+    pathfind_recalc: bool,
     /// Configurable delays for bot actions.
     pub delays: BotDelays,
     /// Item database for collision-type lookups.
@@ -299,9 +293,6 @@ impl Bot {
             world: None,
             state,
             cmd_rx,
-script_content: None,
-script_last_restart: std::time::Instant::now(),
-script_user_stopped: false,
             temporary_data: TemporaryData::default(),
             auto_collect: true,
             ignore_gems: false,
@@ -469,9 +460,6 @@ rid|{rid}\nplatformID|0,1,1\ndeviceVersion|0\ncountry|jp\nhash|{hash}\nmac|{mac}
             world: None,
             state,
             cmd_rx,
-script_content: None,
-script_last_restart: std::time::Instant::now(),
-script_user_stopped: false,
             temporary_data: TemporaryData::default(),
             auto_collect: true,
             ignore_gems: false,
@@ -755,67 +743,25 @@ rid|{}\nplatformID|0,1,1\ndeviceVersion|0\ncountry|jp\nhash|{}\nmac|{}\nwk|{}\nz
             }
             self.service_once();
             self.drain_script_requests();
-        // === SUPERVISOR: restart hanya jika script punya penanda @auto-restart ===
-        if !self.script_user_stopped
-            && self.script_req_rx.is_none()
-            && self.script_last_restart.elapsed() >= std::time::Duration::from_secs(2)
-        {
-            if let Some(content) = self.script_content.clone() {
-                if content.contains("@auto-restart") {
-                    self.script_last_restart = std::time::Instant::now();
-                    self.log_console("[Bot] Script died — auto-restarting".to_string());
-
-                    self.script_stop.store(true, Ordering::Relaxed);
-                    self.script_req_rx = None;
-                    self.script_reply_tx = None;
-                    self.event_tx = None;
-                    self.script_stop.store(false, Ordering::Relaxed);
-
-                    let (req_tx, req_rx) =
-                        crossbeam_channel::unbounded::<crate::script_channel::ScriptRequest>();
-                    let (reply_tx, reply_rx) =
-                        crossbeam_channel::unbounded::<crate::script_channel::ScriptReply>();
-                    let (event_tx, event_rx) = crossbeam_channel::bounded::<BotEventRaw>(256);
-
-                    self.script_req_rx = Some(req_rx);
-                    self.script_reply_tx = Some(reply_tx);
-                    self.event_tx = Some(event_tx);
-
-                    let items = self.items_dat.clone();
-                    let state = self.state.clone();
-                    let stop_flag = self.script_stop.clone();
-                    let username = self.username.clone();
-
-                    std::thread::spawn(move || {
-                        crate::lua::run_script_threaded(
-                            req_tx, reply_rx, event_rx, items, state, stop_flag, username, content,
-                        );
-                    });
-                }
+            if self.auto_collect
+                && self.collect_timer.elapsed() >= std::time::Duration::from_millis(self.collect_interval)
+            {
+                self.collect_timer = std::time::Instant::now();
+                self.collect(None, None);
             }
+            std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        // === end supervisor ===
-
-        if self.auto_collect
-            && self.collect_timer.elapsed()
-            >= std::time::Duration::from_millis(self.collect_interval)
-        {
-            self.collect_timer = std::time::Instant::now();
-            self.collect(None, None);
-        }
-
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    } // <--- Penutup loop {
-} // <--- Penutup pub fn run
-
-/// Sleep for `ms` milliseconds while keeping ENet alive.
-pub fn sleep_ms(&mut self, ms: u64) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(ms);
-    while std::time::Instant::now() < deadline {
-        self.service_once();
-        std::thread::sleep(std::time::Duration::from_millis(10));
     }
-}
+
+    /// Sleep for `ms` milliseconds while keeping ENet alive.
+    pub fn sleep_ms(&mut self, ms: u64) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(ms);
+        while std::time::Instant::now() < deadline {
+            self.service_once();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
     /// Process all pending ENet events once.
     pub fn service_once(&mut self) {
         while let Some(event) = self.host.next_event() {
@@ -1676,8 +1622,6 @@ pub fn sleep_ms(&mut self, ms: u64) {
                     } else {
                         tile.bg_item_id = 0;
                     }
-                } else if self.items_dat.find_by_id(item_id as u32).map_or(false, |i| i.action_type == 18) {
-                    tile.bg_item_id = item_id;
                 } else {
                     tile.fg_item_id = item_id;
                 }
@@ -1702,10 +1646,6 @@ pub fn sleep_ms(&mut self, ms: u64) {
                 fg,
                 bg,
             });
-        }
-        if pkt.net_id == self.local.net_id && item_id != 18 && item_id != 32 {
-            self.inventory.sub_item(item_id, 1);
-            self.emit_inventory_update();
         }
         self.log_console(format!("[Bot] TileChange ({x},{y}) item={item_id}"));
     }
@@ -1836,7 +1776,7 @@ pub fn sleep_ms(&mut self, ms: u64) {
             ));
         } else {
             // animation_type != 0
-            let amount = pkt.animation_type;
+            let amount = pkt.jump_count;
             self.inventory.add_item(item_id, amount);
             self.log_console(format!(
                 "[Bot] ModifyItemInventory item={item_id} +{amount}"
@@ -2165,27 +2105,6 @@ pub fn sleep_ms(&mut self, ms: u64) {
             return;
         }
 
-        if !is_punch && item_id != 32 {
-            if tile_x < 0 || tile_y < 0 {
-                return;
-            }
-            let is_bg = self.items_dat
-                .find_by_id(item_id)
-                .map_or(false, |i| i.action_type == 18);
-            if let Some(w) = self.world.as_ref() {
-                if tile_x as u32 >= w.tile_map.width {
-                    return;
-                }
-                let idx = (tile_y as u32 * w.tile_map.width + tile_x as u32) as usize;
-                if let Some(t) = w.tile_map.tiles.get(idx) {
-                    let terisi = if is_bg { t.bg_item_id != 0 } else { t.fg_item_id != 0 };
-                    if terisi {
-                        return;
-                    }
-                }
-            }
-        }
-
         let mut pkt = GameUpdatePacket {
             packet_type: GamePacketType::TileChangeRequest,
             vector_x: self.pos_x,
@@ -2209,6 +2128,10 @@ pub fn sleep_ms(&mut self, ms: u64) {
         self.send_game_packet(&pkt, true);
         self.sleep_ms(self.delays.place_ms);
 
+        if !is_punch && item_id != 18 && item_id != 32 {
+            self.inventory.sub_item(item_id as u16, 1);
+            self.emit_inventory_update();
+        }
     }
 
     pub fn punch(&mut self, offset_x: i32, offset_y: i32) {
@@ -2453,4 +2376,629 @@ pub fn sleep_ms(&mut self, ms: u64) {
         }
     }
 
-    /// Process one request from the script thread and return the reply
+    /// Process one request from the script thread and return the reply.
+    fn handle_script_request(
+        &mut self,
+        req: crate::script_channel::ScriptRequest,
+    ) -> crate::script_channel::ScriptReply {
+        use crate::script_channel::{
+            LocalSnapshot, ScriptReply as Rep, ScriptRequest as Req, WorldSnapshot,
+        };
+        match req {
+            Req::Reconnect => {
+                self.reconnect();
+                Rep::Ack
+            }
+            Req::Disconnect => {
+                self.disconnect();
+                Rep::Ack
+            }
+            Req::SendRaw { pkt } => {
+                self.send_game_packet(&pkt, true);
+                Rep::Ack
+            }
+            Req::SendPacket { ptype, text } => {
+                match ptype {
+                    2 => self.send_text(&text),
+                    3 => self.send_game_message(&text),
+                    _ => {}
+                }
+                Rep::Ack
+            }
+            Req::Say { text } => {
+                self.say(&text);
+                Rep::Ack
+            }
+            Req::Warp { name, id } => {
+                self.warp(&name, &id);
+                Rep::Ack
+            }
+            Req::LeaveWorld => {
+                self.leave_world();
+                Rep::Ack
+            }
+            Req::Respawn => {
+                self.respawn();
+                Rep::Ack
+            }
+            Req::Active { tile_x, tile_y } => {
+                self.active_tile(tile_x, tile_y);
+                Rep::Ack
+            }
+            Req::Enter { pass } => {
+                let cx = (self.pos_x / 32.0) as i32;
+                let cy = (self.pos_y / 32.0) as i32;
+                if let Some(pw) = pass {
+                    self.send_text(&format!("action|input\n|text|{pw}\n"));
+                } else {
+                    self.active_tile(cx, cy);
+                }
+                Rep::Ack
+            }
+            Req::Place { x, y, item } => {
+                self.place(x, y, item, false);
+                Rep::Ack
+            }
+            Req::Hit { x, y } => {
+                self.punch(x, y);
+                Rep::Ack
+            }
+            Req::Wrench { x, y } => {
+                self.wrench_at(x, y);
+                Rep::Ack
+            }
+            Req::WrenchPlayer { net_id } => {
+                self.wrench_player(net_id);
+                Rep::Ack
+            }
+            Req::Wear { item_id } => {
+                self.wear(item_id);
+                Rep::Ack
+            }
+            Req::Unwear { item_id } => {
+                self.unwear(item_id);
+                Rep::Ack
+            }
+            Req::Drop { item_id, count } => {
+                self.drop_item(item_id, count);
+                Rep::Ack
+            }
+            Req::Trash { item_id, count } => {
+                self.trash_item(item_id, count);
+                Rep::Ack
+            }
+            Req::FastDrop { item_id, count } => {
+                self.fast_drop(item_id, count);
+                Rep::Ack
+            }
+            Req::FastTrash { item_id, count } => {
+                self.fast_trash(item_id, count);
+                Rep::Ack
+            }
+            Req::Buy { item } => {
+                self.buy(&item);
+                Rep::Ack
+            }
+            Req::Walk { tile_x, tile_y } => {
+                if tile_x < 0 || tile_y < 0 { return Rep::Ack; }
+                self.walk(tile_x as u32, tile_y as u32);
+                Rep::Ack
+            }
+            Req::SetDirection { facing_left } => {
+                self.set_direction(facing_left);
+                Rep::Ack
+            }
+            Req::FindPath { x, y } => {
+                self.find_path(x, y);
+                Rep::Ack
+            }
+            Req::CollectObject { uid, range } => {
+                self.collect_object_at(uid, range);
+                Rep::Ack
+            }
+            Req::Collect { range, interval_ms } => {
+                Rep::CollectCount(self.collect(Some(range as u8), Some(interval_ms)))
+            }
+            Req::SetMac { mac } => {
+                self.mac = mac.clone();
+                self.state.write().unwrap().mac = mac;
+                Rep::Ack
+            }
+            Req::SetAutoCollect { enabled } => {
+                self.auto_collect = enabled;
+                self.state.write().unwrap().auto_collect = enabled;
+                self.emit(WsEvent::BotAutoCollect { bot_id: self.bot_id, enabled });
+                Rep::Ack
+            }
+            Req::GetWorld => {
+                let snap = self.world.as_ref().map(|world| {
+                    let players = Arc::new(self.players.values().cloned().collect());
+                    WorldSnapshot {
+                        world: Arc::clone(world),
+                        players,
+                        local_net_id: self.local.net_id,
+                        local_user_id: self.local.user_id,
+                        local_name: self.username.clone(),
+                        local_pos: (self.pos_x, self.pos_y),
+                    }
+                });
+                Rep::World(snap)
+            }
+            Req::GetInventory => Rep::Inventory(self.inventory.clone()),
+            Req::GetLocal => Rep::Local(LocalSnapshot {
+                net_id: self.local.net_id,
+                user_id: self.local.user_id,
+                pos_x: self.pos_x,
+                pos_y: self.pos_y,
+                username: self.username.clone(),
+                mac: self.mac.clone(),
+            }),
+            Req::GetPath { x, y } => Rep::Path(self.compute_path(x, y).unwrap_or_default()),
+            Req::IsInWorld { name } => Rep::Bool(match (&self.world, name) {
+                (Some(w), Some(n)) => w.tile_map.world_name.to_uppercase() == n.to_uppercase(),
+                (Some(_), None) => true,
+                (None, _) => false,
+            }),
+            Req::IsInTile { x, y } => {
+                let cx = (self.pos_x / 32.0) as u32;
+                let cy = (self.pos_y / 32.0) as u32;
+                Rep::Bool(cx == x && cy == y)
+            }
+            Req::GetAutoCollect => Rep::Bool(self.auto_collect),
+            Req::SetIgnoreGems { enabled } => {
+                self.ignore_gems = enabled;
+                self.state.write().unwrap().ignore_gems = enabled;
+                Rep::Ack
+            }
+            Req::GetIgnoreGems => Rep::Bool(self.ignore_gems),
+            Req::SetIgnoreEssences { enabled } => {
+                self.ignore_essences = enabled;
+                self.state.write().unwrap().ignore_essences = enabled;
+                Rep::Ack
+            }
+            Req::GetIgnoreEssences => Rep::Bool(self.ignore_essences),
+            Req::SetAutoLeaveOnMod { enabled } => {
+                self.auto_leave_on_mod = enabled;
+                self.state.write().unwrap().auto_leave_on_mod = enabled;
+                Rep::Ack
+            }
+            Req::GetAutoLeaveOnMod => Rep::Bool(self.auto_leave_on_mod),
+            Req::SetAutoBan { enabled } => {
+                self.auto_ban = enabled;
+                self.state.write().unwrap().auto_ban = enabled;
+                Rep::Ack
+            }
+            Req::GetAutoBan => Rep::Bool(self.auto_ban),
+            Req::SetCollectInterval { ms } => {
+                self.collect_interval = ms;
+                Rep::Ack
+            }
+            Req::GetCollectInterval => Rep::U32(self.collect_interval as u32),
+            Req::SetCollectRange { tiles } => {
+                self.collect_radius_tiles = tiles.clamp(1, 5);
+                Rep::Ack
+            }
+            Req::GetCollectRange => Rep::U32(self.collect_radius_tiles as u32),
+            Req::SetCollectPathCheck { enabled } => {
+                self.collect_path_check = enabled;
+                self.state.write().unwrap().collect_path_check = enabled;
+                Rep::Ack
+            }
+            Req::GetCollectPathCheck => Rep::Bool(self.collect_path_check),
+            Req::SetReconnectInterval { ms } => {
+                self.reconnect_interval = ms;
+                Rep::Ack
+            }
+            Req::GetReconnectInterval => Rep::U32(self.reconnect_interval as u32),
+            Req::GetPing => Rep::U32(self.state.read().unwrap().ping_ms),
+            Req::GetGems => Rep::I32(self.inventory.gems),
+            Req::SetPlaceDelay { ms } => {
+                self.delays.place_ms = ms;
+                self.state.write().unwrap().delays.place_ms = ms;
+                self.emit(WsEvent::BotDelays {
+                    bot_id: self.bot_id,
+                    place_ms: self.delays.place_ms,
+                    walk_ms: self.delays.walk_ms,
+                    twofa_secs: self.delays.twofa_secs,
+                    server_overload_secs: self.delays.server_overload_secs,
+                    too_many_logins_secs: self.delays.too_many_logins_secs,
+                    maintenance_secs: self.delays.maintenance_secs,
+                });
+                Rep::Ack
+            }
+            Req::SetWalkDelay { ms } => {
+                self.delays.walk_ms = ms;
+                self.state.write().unwrap().delays.walk_ms = ms;
+                self.emit(WsEvent::BotDelays {
+                    bot_id: self.bot_id,
+                    place_ms: self.delays.place_ms,
+                    walk_ms: self.delays.walk_ms,
+                    twofa_secs: self.delays.twofa_secs,
+                    server_overload_secs: self.delays.server_overload_secs,
+                    too_many_logins_secs: self.delays.too_many_logins_secs,
+                    maintenance_secs: self.delays.maintenance_secs,
+                });
+                Rep::Ack
+            }
+            Req::GetPlaceDelay => Rep::U32(self.delays.place_ms as u32),
+            Req::GetWalkDelay => Rep::U32(self.delays.walk_ms as u32),
+        }
+    }
+
+    /// Drain all pending requests from the script thread, handling each one.
+    /// Detects when the script thread exits (channel closed) and clears channel fields.
+    fn drain_script_requests(&mut self) {
+        loop {
+            let req = match &self.script_req_rx {
+                Some(rx) => match rx.try_recv() {
+                    Ok(r) => r,
+                    Err(crossbeam_channel::TryRecvError::Empty) => break,
+                    Err(crossbeam_channel::TryRecvError::Disconnected) => {
+                        self.script_req_rx = None;
+                        self.script_reply_tx = None;
+                        self.event_tx = None;
+                        break;
+                    }
+                },
+                None => break,
+            };
+            let reply = self.handle_script_request(req);
+            if let Some(tx) = &self.script_reply_tx {
+                tx.send(reply).ok();
+            }
+        }
+    }
+
+    fn handle_command(&mut self, cmd: BotCommand) {
+        match cmd {
+            BotCommand::Move { x, y } => {
+                let cx = ((self.pos_x / 32.0).round() as i32) + x;
+                let cy = ((self.pos_y / 32.0).round() as i32) + y;
+                if cx < 0 || cy < 0 { return; }
+                self.walk((cx + x) as u32, (cy + y) as u32);
+            }
+            BotCommand::WalkTo { x, y } => {
+                self.find_path(x, y);
+            }
+            BotCommand::RunScript { content } => {
+                // Stop any currently running script first.
+                self.script_stop.store(true, Ordering::Relaxed);
+                // Drop old channels so the previous script thread (if any) sees disconnection.
+                self.script_req_rx = None;
+                self.script_reply_tx = None;
+                self.event_tx = None;
+
+                self.script_stop.store(false, Ordering::Relaxed);
+
+                let (req_tx, req_rx) =
+                    crossbeam_channel::unbounded::<crate::script_channel::ScriptRequest>();
+                let (reply_tx, reply_rx) =
+                    crossbeam_channel::unbounded::<crate::script_channel::ScriptReply>();
+                let (event_tx, event_rx) = crossbeam_channel::bounded::<BotEventRaw>(256);
+
+                self.script_req_rx = Some(req_rx);
+                self.script_reply_tx = Some(reply_tx);
+                self.event_tx = Some(event_tx);
+
+                let items = self.items_dat.clone();
+                let state = self.state.clone();
+                let stop_flag = self.script_stop.clone();
+                let username = self.username.clone();
+
+                std::thread::spawn(move || {
+                    crate::lua::run_script_threaded(
+                        req_tx, reply_rx, event_rx, items, state, stop_flag, username, content,
+                    );
+                });
+            }
+            BotCommand::StopScript => {
+                self.script_stop.store(true, Ordering::Relaxed);
+            }
+            BotCommand::Say { text } => {
+                self.say(&text);
+            }
+            BotCommand::Warp { name, id } => {
+                self.warp(&name, &id);
+            }
+            BotCommand::Disconnect => {
+                self.disconnect();
+            }
+            BotCommand::Reconnect => {
+                if self.peer_id.is_some() {
+                    self.disconnect();
+                } else {
+                    self.reconnect_main();
+                }
+            }
+            BotCommand::Place { x, y, item } => {
+                self.place(x, y, item, false);
+            }
+            BotCommand::Hit { x, y } => {
+                self.punch(x, y);
+            }
+            BotCommand::Wrench { x, y } => {
+                self.wrench_at(x, y);
+            }
+            BotCommand::Wear { item_id } => {
+                self.wear(item_id);
+            }
+            BotCommand::Unwear { item_id } => {
+                self.unwear(item_id);
+            }
+            BotCommand::Drop { item_id, count } => {
+                self.drop_item(item_id, count);
+            }
+            BotCommand::Trash { item_id, count } => {
+                self.trash_item(item_id, count);
+            }
+            BotCommand::LeaveWorld => {
+                self.leave_world();
+            }
+            BotCommand::Respawn => {
+                self.respawn();
+            }
+            BotCommand::FindPath { x, y } => {
+                self.find_path(x, y);
+            }
+            BotCommand::SetDelays(d) => {
+                self.delays = d.clone();
+                self.state.write().unwrap().delays = d.clone();
+                self.emit(WsEvent::BotDelays {
+                    bot_id: self.bot_id,
+                    place_ms: d.place_ms,
+                    walk_ms: d.walk_ms,
+                    twofa_secs: d.twofa_secs,
+                    server_overload_secs: d.server_overload_secs,
+                    too_many_logins_secs: d.too_many_logins_secs,
+                    maintenance_secs: d.maintenance_secs,
+                });
+            }
+            BotCommand::SetAutoCollect { enabled } => {
+                self.auto_collect = enabled;
+                self.state.write().unwrap().auto_collect = enabled;
+                self.emit(WsEvent::BotAutoCollect { bot_id: self.bot_id, enabled });
+            }
+            BotCommand::SetAutoReconnect { enabled } => {
+                self.auto_reconnect = enabled;
+                self.state.write().unwrap().auto_reconnect = enabled;
+            }
+            BotCommand::SetCollectConfig {
+                radius_tiles,
+                blacklist,
+            } => {
+                self.collect_radius_tiles = radius_tiles.clamp(1, 5);
+                self.collect_blacklist = blacklist.into_iter().collect();
+                let mut st = self.state.write().unwrap();
+                st.collect_radius_tiles = self.collect_radius_tiles;
+                st.collect_blacklist = sorted_blacklist_vec(&self.collect_blacklist);
+            }
+            BotCommand::AcceptAccess => self.accept_access(),
+        }
+    }
+
+    // ── Lua-callable helpers ────────────────────────────────────────────────────
+
+    pub fn disconnect(&mut self) {
+        if let Some(id) = self.peer_id {
+            self.host.peer_disconnect(id, 0);
+        }
+    }
+
+    pub fn reconnect(&mut self) {
+        self.reconnect_main();
+    }
+
+    pub fn say(&mut self, text: &str) {
+        self.send_text(&format!("action|input\n|text|{text}\n"));
+    }
+
+    pub fn warp(&mut self, name: &str, id: &str) {
+        self.send_game_message(&format!(
+            "action|join_request\nname|{name}|{id}\ninvitedWorld|0\n"
+        ));
+    }
+
+    pub fn leave_world(&mut self) {
+        self.send_game_message("action|quit_to_exit\n");
+    }
+
+    pub fn respawn(&mut self) {
+        self.send_text("action|respawn\n");
+    }
+
+    pub fn unwear(&mut self, item_id: u32) {
+        let pkt = GameUpdatePacket {
+            packet_type: GamePacketType::ItemActivateRequest,
+            value: item_id,
+            ..Default::default()
+        };
+        self.send_game_packet(&pkt, true);
+    }
+
+    pub fn active_tile(&mut self, tile_x: i32, tile_y: i32) {
+        let pkt = GameUpdatePacket {
+            packet_type: GamePacketType::TileActivateRequest,
+            vector_x: self.pos_x,
+            vector_y: self.pos_y,
+            int_x: tile_x,
+            int_y: tile_y,
+            ..Default::default()
+        };
+        self.send_game_packet(&pkt, true);
+    }
+
+    pub fn wrench_at(&mut self, tile_x: i32, tile_y: i32) {
+        let base_x = (self.pos_x / 32.0).floor() as i32;
+        let base_y = (self.pos_y / 32.0).floor() as i32;
+        self.wrench(tile_x - base_x, tile_y - base_y);
+    }
+
+    pub fn set_direction(&mut self, facing_left: bool) {
+        let mut flags = packet::PacketFlags::STANDING;
+        flags.set(packet::PacketFlags::FACING_LEFT, facing_left);
+        let pkt = GameUpdatePacket {
+            packet_type: GamePacketType::State,
+            net_id: self.local.net_id,
+            vector_x: self.pos_x,
+            vector_y: self.pos_y,
+            int_x: -1,
+            int_y: -1,
+            flags,
+            ..Default::default()
+        };
+        self.send_game_packet(&pkt, true);
+    }
+
+    pub fn fast_drop(&mut self, item_id: u32, count: u32) {
+        self.send_text(&format!(
+            "action|dialog_return\ndialog_name|drop_item\nitemID|{item_id}|\ncount|{count}\n"
+        ));
+    }
+
+    pub fn fast_trash(&mut self, item_id: u32, count: u32) {
+        self.send_text(&format!(
+            "action|dialog_return\ndialog_name|trash_item\nitemID|{item_id}|\ncount|{count}\n"
+        ));
+    }
+
+    pub fn buy(&mut self, item: &str) {
+        self.send_text(&format!("action|buy\nitem|{item}\n"));
+    }
+
+    pub fn collect_object_at(&mut self, uid: u32, range_tiles: f32) {
+        let obj = match &self.world {
+            Some(w) => w.objects.iter().find(|o| o.uid == uid).cloned(),
+            None => return,
+        };
+        if let Some(obj) = obj {
+            let dx = self.pos_x - obj.x;
+            let dy = self.pos_y - obj.y;
+            let range_px = range_tiles * 32.0;
+            if dx * dx + dy * dy <= range_px * range_px {
+                let pkt = GameUpdatePacket {
+                    packet_type: GamePacketType::ItemActivateObjectRequest,
+                    vector_x: obj.x,
+                    vector_y: obj.y,
+                    value: obj.uid,
+                    ..Default::default()
+                };
+                self.send_game_packet(&pkt, true);
+            }
+        }
+    }
+
+    /// Returns path nodes as (x, y) tile pairs without walking.
+    pub fn compute_path(&mut self, to_x: u32, to_y: u32) -> Option<Vec<(u32, u32)>> {
+        let world = match &self.world {
+            Some(w) => w,
+            None => return None,
+        };
+
+        let _ = world; // end the borrow before mutating astar
+
+        let from_x = (self.pos_x / 32.0) as u32;
+        let from_y = (self.pos_y / 32.0) as u32;
+
+        astar::find_path(from_x, from_y, to_x, to_y, |x: u32, y: u32, direction: (i32, i32)| -> bool {
+            self.is_tile_passable(x, y, direction)
+        })
+    }
+
+    // ── NPC packet ────────────────────────────────────────────────────────────
+
+    fn on_npc_packet(&mut self, pkt: &GameUpdatePacket) {
+        let world = match self.world.as_mut() {
+            Some(w) => Arc::make_mut(w),
+            None    => return,
+        };
+
+        if !pkt.extra_data.is_empty() {
+            let data = &pkt.extra_data;
+            if data.is_empty() { return; }
+            let count = data[0] as usize;
+            let entry_size = 2 + 7 * 4; // 30 bytes
+            for i in 0..count {
+                let off = 1 + i * entry_size;
+                if off + entry_size > data.len() { break; }
+                let id       = data[off + 1];
+                let read_f32 = |o: usize| f32::from_le_bytes(data[o..o+4].try_into().unwrap_or([0;4]));
+                world.set_npc(WorldNpc {
+                    npc_type: NpcType::from_u8(data[off]),
+                    id,
+                    x:      read_f32(off + 2),
+                    y:      read_f32(off + 6),
+                    dest_x: read_f32(off + 10),
+                    dest_y: read_f32(off + 14),
+                    unk1:   read_f32(off + 18),
+                    unk2:   read_f32(off + 22),
+                    var:    read_f32(off + 26),
+                });
+            }
+            return;
+        }
+
+        // animation_type = NpcAction, object_type = NpcType, jump_count = NpcIndex
+        let id = pkt.jump_count;
+
+        match NpcAction::from_u8(pkt.animation_type) {
+            Some(NpcAction::Add | NpcAction::MoveTo) => {
+                world.set_npc(WorldNpc {
+                    npc_type: NpcType::from_u8(pkt.object_type),
+                    id,
+                    x:        pkt.vector_x,
+                    y:        pkt.vector_y,
+                    dest_x:   pkt.vector_x2,
+                    dest_y:   pkt.vector_y2,
+                    unk1:     0.0,
+                    unk2:     0.0,
+                    var:      pkt.float_variable,
+                });
+            }
+            Some(NpcAction::Delete | NpcAction::Sucked | NpcAction::Die) => {
+                world.remove_npc(id);
+            }
+            _ => {}
+        }
+    }
+
+    fn is_tile_passable(&self, x: u32, y: u32, direction: (i32, i32)) -> bool {
+        let Some(world) = &self.world else { return false; };
+        let idx = (y * world.tile_map.width + x) as usize;
+
+        let Some(tile) = world.tile_map.tiles.get(idx) else { return false; };
+        // if air, just let it pass
+        if tile.fg_item_id == 0 { return true; }
+
+        let Some(item_info) = self.items_dat.find_by_id(tile.fg_item_id as u32) else { return false; };
+        let user_id = self.local.user_id;
+
+        return match tile.tile_type {
+            TileType::VipEntrance { owner_uid, ref access_uids, .. } => {
+                user_id == owner_uid || access_uids.contains(&user_id)
+            },
+            TileType::StormyCloud { is_solid, .. } => { is_solid == 0 },
+            TileType::FriendsEntrance { owner_user_id, ref allowed_friends_userid } => {
+                user_id == owner_user_id || allowed_friends_userid.contains(&user_id)
+            },
+            TileType::Basic | _ => {
+                // Check collision type
+                match item_info.collision_type {
+                    0 => { true },
+                    2 => { direction != ((0, 1)) }, // platform. Forbid going down
+                    3 | 10 | 11 => {
+                        world.tile_map.get_tile_permission(x, y, user_id) != WorldTilePermission::NONE ||
+                        tile.flags.contains(TileFlags::IS_OPEN_TO_PUBLIC)
+                    }
+                    4 => { tile.flags.contains(TileFlags::IS_ON) }
+                    5 => { // Onw way
+                        if tile.flags.contains(TileFlags::FLIPPED_X) { direction != (1, 0) }
+                        else { direction != (-1, 0) } // forbid from right to left
+                    }
+                    7 => { direction != (0, -1) } // forbid going up
+                    9 => { !tile.flags.contains(TileFlags::IS_ON) }
+                    _ => { false }
+                }
+            }
+        }
+    }
+}
