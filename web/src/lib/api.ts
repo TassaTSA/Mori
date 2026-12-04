@@ -268,6 +268,8 @@ export const api = {
   authLogout: () => req<void>("POST", "/auth/logout"),
   getBots: () => req<BotSummary[]>("GET", "/bots"),
   spawnBot: (body: SpawnBotBody) => req<{ id: number }>("POST", "/bots", body),
+  googleLink: (body: { rid: string; mac: string; wk: string }) =>
+    req<{ url?: string; error?: string }>("POST", "/google/link", body),
   spawnLtokenBot: (body: SpawnLtokenBody) =>
     req<{ id: number }>("POST", "/bots/ltoken", body),
   deleteBot: (id: number) => req<void>("DELETE", `/bots/${id}`),

@@ -205,6 +205,36 @@ async fn spawn_ltoken_bot(
     Json(serde_json::json!({ "id": id }))
 }
 
+#[derive(Deserialize)]
+struct GoogleLinkRequest {
+    rid: String,
+    mac: String,
+    wk:  String,
+}
+
+async fn google_link(Json(req): Json<GoogleLinkRequest>) -> Json<serde_json::Value> {
+    let result = tokio::task::spawn_blocking(move || -> Result<String, String> {
+        let info = crate::server_data::LoginInfo {
+            protocol: crate::setup::get_protocol(),
+            game_version: crate::setup::get_game_version(),
+        };
+        let server = crate::server_data::get_server_data_proxied(false, &info, None)
+            .map_err(|e| format!("server_data gagal: {e}"))?;
+        let links = crate::dashboard::get_dashboard_proxied(
+            &server.loginurl, &info, &server.meta, &req.rid, &req.mac, &req.wk, None,
+        )
+        .map_err(|e| format!("dashboard gagal: {e}"))?;
+        links.google.ok_or_else(|| "link Google tidak ditemukan".to_string())
+    })
+    .await
+    .unwrap_or_else(|e| Err(e.to_string()));
+
+    Json(match result {
+        Ok(url) => serde_json::json!({ "url": url }),
+        Err(error) => serde_json::json!({ "error": error }),
+    })
+}
+
 async fn stop_bot(
     State(s): State<AppState>,
     Path(id): Path<u32>,
@@ -509,6 +539,7 @@ pub async fn serve(manager: SharedManager, ws_tx: WsTx) {
         // Protected API
         .route("/bots", get(list_bots).post(spawn_bot))
         .route("/bots/ltoken", post(spawn_ltoken_bot))
+        .route("/google/link", post(google_link))
         .route("/bots/{id}", delete(stop_bot))
         .route("/bots/{id}/state", get(bot_state))
         .route("/bots/{id}/cmd", post(bot_cmd))

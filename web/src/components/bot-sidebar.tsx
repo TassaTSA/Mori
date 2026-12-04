@@ -84,6 +84,30 @@ function AddBotForm({ onDone }: { onDone: () => void }) {
   const [mac, setMac] = useState('')
   const [wk, setWk] = useState('')
 
+  const [link, setLink] = useState('')
+
+  async function fetchGoogleLink() {
+    setError('')
+    setLink('')
+    const r = rid.trim().toUpperCase()
+    const m = mac.trim()
+    const w = wk.trim().toUpperCase() || Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) =>
+      b.toString(16).padStart(2, '0'),
+    ).join('').toUpperCase()
+    if (!/^[0-9A-F]{32}$/.test(r) || !/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i.test(m)) {
+      setError('Isi RID dan MAC dulu')
+      return
+    }
+    setWk(w)
+    try {
+      const res = await api.googleLink({ rid: r, mac: m, wk: w })
+      if (res.url) setLink(res.url)
+      else setError(res.error ?? 'Gagal ambil link')
+    } catch {
+      setError('Gagal ambil link')
+    }
+  }
+
   function buildGoogleLtoken() {
     let data: { status?: string; token?: string; accountType?: string }
     try {
@@ -183,6 +207,14 @@ function AddBotForm({ onDone }: { onDone: () => void }) {
           />
         </TabsContent>
         <TabsContent value="google" className="flex flex-col gap-1.5 mt-1.5">
+          <button type="button" onClick={fetchGoogleLink} className="h-7 rounded border border-border text-xs">
+            Ambil link Google
+          </button>
+          {link && (
+            <a href={link} target="_blank" rel="noreferrer" className="text-xs text-primary underline">
+              Buka halaman login Google
+            </a>
+          )}
           <Input
             placeholder="Google result JSON"
             value={googleJson}

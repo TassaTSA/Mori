@@ -1,7 +1,7 @@
 use std::time::Duration;
 use scraper::{Html, Selector};
 use crate::constants::get_fhash;
-use crate::protocol::crypto::{compute_klv, generate_rid, hash_string};
+use crate::protocol::crypto::{compute_klv, hash_string};
 use crate::server_data::LoginInfo;
 use serde_json;
 
@@ -15,22 +15,20 @@ pub struct DashboardLinks {
     pub growtopia: Option<String>,
 }
 
-pub fn get_dashboard(login_url: &str, login_info: &LoginInfo, meta: &str) -> Result<DashboardLinks> {
-    get_dashboard_proxied(login_url, login_info, meta, None)
-}
-
 pub fn get_dashboard_proxied(
     login_url: &str,
     login_info: &LoginInfo,
     meta: &str,
+    rid: &str,
+    mac: &str,
+    wk: &str,
     proxy_url: Option<&str>,
 ) -> Result<DashboardLinks> {
-    let rid = generate_rid();
-    let hash = hash_string("RT");
+    let hash = hash_string(&format!("{mac}RT"));
     let klv = compute_klv(
         &login_info.game_version,
         &login_info.protocol.to_string(),
-        &rid,
+        rid,
         hash,
     );
 
@@ -50,13 +48,13 @@ pub fn get_dashboard_proxied(
         ("klv",           &klv),
         ("meta",          meta),
         ("fhash",         &get_fhash().to_string()),
-        ("rid",           &rid),
+        ("rid",           rid),
         ("platformID",    "2"),
         ("deviceVersion", "0"),
         ("country",       "us"),
         ("hash",          &hash.to_string()),
-        ("mac",           "02:00:00:00:00:00"),
-        ("wk",            "NONE0"),
+        ("mac",           mac),
+        ("wk",            wk),
     ]);
 
     let agent = if let Some(p) = proxy_url {
