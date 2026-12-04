@@ -160,7 +160,17 @@ pub fn check_token(
         .body_mut()
         .read_to_string()?;
 
-    let response: Value = serde_json::from_str(&body)?;
+    let response: Value = match serde_json::from_str(&body) {
+        Ok(v) => v,
+        Err(e) => {
+            let snippet: String = body.chars().take(200).collect();
+            return Err(anyhow::anyhow!(
+                "bukan JSON ({e}); panjang={}; isi: {}",
+                body.len(),
+                snippet
+            ));
+        }
+    };
 
     if response["status"] == "success" {
         let new_token = response["token"].as_str().unwrap_or_default().to_string();
