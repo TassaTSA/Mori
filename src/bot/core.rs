@@ -429,8 +429,8 @@ rid|{rid}\nplatformID|0,1,1\ndeviceVersion|0\ncountry|jp\nhash|{hash}\nmac|{mac}
                 new_token
             }
             Err(e) => {
-                log_fn(format!("[Bot] ltoken validation failed: {e}"));
-                panic!("[Bot] ltoken validation failed: {e} — stopping")
+                log_fn(format!("[Bot] validasi gagal: {e} — lanjut pakai token asli"));
+                ltoken
             }
         };
 
