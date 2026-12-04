@@ -129,47 +129,46 @@ pub fn check_token(
     login_info: &str,
     proxy_url: Option<&str>,
 ) -> anyhow::Result<String> {
+    use ureq::ResponseExt;
+
     if token.is_empty() {
         return Err(anyhow::anyhow!("Token is empty"));
     }
 
-    let agent = if let Some(p) = proxy_url {
-        let proxy = ureq::Proxy::new(p)?;
-        ureq::Agent::new_with_config(
-            ureq::config::Config::builder()
-                .proxy(Some(proxy))
-                .timeout_global(Some(Duration::from_secs(20)))
-                .build(),
-        )
-    } else {
-        ureq::Agent::new_with_config(
-            ureq::config::Config::builder()
-                .timeout_global(Some(Duration::from_secs(20)))
-                .build(),
-        )
-    };
+    let mut cfg = ureq::config::Config::builder()
+        .timeout_global(Some(Duration::from_secs(20)))
+        .http_status_as_error(false);
+    if let Some(p) = proxy_url {
+        cfg = cfg.proxy(Some(ureq::Proxy::new(p)?));
+    }
+    let agent = ureq::Agent::new_with_config(cfg.build());
 
-    let body = agent
+    let mut resp = agent
         .post("https://login.growtopiagame.com/player/growid/checktoken?valKey=40db4045f2d8c572efe8c4a060605726")
         .header("User-Agent", "UbiServices_SDK_2022.Release.9_PC64_ansi_static")
         .header("Content-Type", "application/x-www-form-urlencoded")
-        .send_form([
-            ("refreshToken", token),
-            ("clientData", login_info),
-        ])?
-        .body_mut()
-        .read_to_string()?;
+        .send_form([("refreshToken", token), ("clientData", login_info)])?;
+    let status = resp.status();
+    let final_uri = resp.get_uri().to_string();
+    let body = resp.body_mut().read_to_string()?;
 
     let response: Value = match serde_json::from_str(&body) {
         Ok(v) => v,
         Err(e) => {
-            let title = body.split("<title>").nth(1).and_then(|t| t.split("</title>").next()).unwrap_or("-").trim().to_string();
-            let rest: String = body.chars().skip(200).take(500).collect();
-            let snippet: String = format!("title={title} | {rest}");
+            let doc = Html::parse_document(&body);
+            let text = Selector::parse("body")
+                .ok()
+                .and_then(|s| doc.select(&s).next().map(|b| b.text().collect::<Vec<_>>().join(" ")))
+                .unwrap_or_default();
+            let text: String = text
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .chars()
+                .take(400)
+                .collect();
             return Err(anyhow::anyhow!(
-                "bukan JSON ({e}); panjang={}; isi: {}",
-                body.len(),
-                snippet
+                "bukan JSON ({e}); status={status}; uri={final_uri}; teks={text}"
             ));
         }
     };
