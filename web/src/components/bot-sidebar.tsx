@@ -78,7 +78,36 @@ function AddBotForm({ onDone }: { onDone: () => void }) {
   const [proxyStr, setProxyStr] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
-  const [method, setMethod] = useState<'legacy' | 'ltoken'>('legacy')
+  const [method, setMethod] = useState<'legacy' | 'ltoken' | 'google'>('legacy')
+  const [googleJson, setGoogleJson] = useState('')
+  const [rid, setRid] = useState('')
+  const [mac, setMac] = useState('')
+  const [wk, setWk] = useState('')
+
+  function buildGoogleLtoken() {
+    let data: { status?: string; token?: string; accountType?: string }
+    try {
+      data = JSON.parse(googleJson.trim())
+    } catch {
+      throw new Error('JSON tidak valid, salin semuanya dari { sampai }')
+    }
+    if (data?.status !== 'success' || data.accountType !== 'google' || !data.token) {
+      throw new Error('Bukan hasil login Google yang sukses')
+    }
+    const hex32 = /^[0-9A-F]{32}$/
+    const r = rid.trim().toUpperCase()
+    const m = mac.trim()
+    let w = wk.trim().toUpperCase()
+    if (!w) {
+      w = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) =>
+        b.toString(16).padStart(2, '0'),
+      ).join('').toUpperCase()
+    }
+    if (!hex32.test(r)) throw new Error('RID harus 32 karakter hex')
+    if (!/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i.test(m)) throw new Error('Format MAC salah')
+    if (!hex32.test(w)) throw new Error('WK harus 32 karakter hex')
+    return `${data.token}|${r}|${m}|${w}`
+  }
 
   function buildProxy(body: SpawnBotBody | SpawnLtokenBody) {
     if (showProxy && proxyStr) {
@@ -103,13 +132,15 @@ function AddBotForm({ onDone }: { onDone: () => void }) {
         buildProxy(body)
         await api.spawnBot(body)
       } else {
-        const body: SpawnLtokenBody = { ltoken: ltokenStr }
+        const body: SpawnLtokenBody = {
+          ltoken: method === 'google' ? buildGoogleLtoken() : ltokenStr,
+        }
         buildProxy(body)
         await api.spawnLtokenBot(body)
       }
       onDone()
-    } catch {
-      setError('Failed to spawn bot')
+    } catch (err) {
+      setError(method === 'google' && err instanceof Error ? err.message : 'Failed to spawn bot')
     } finally {
       setLoading(false)
     }
@@ -117,10 +148,11 @@ function AddBotForm({ onDone }: { onDone: () => void }) {
 
   return (
     <form onSubmit={handleSubmit} className="flex flex-col gap-1.5">
-      <Tabs value={method} onValueChange={(v) => setMethod(v as 'legacy' | 'ltoken')}>
+      <Tabs value={method} onValueChange={(v) => setMethod(v as 'legacy' | 'ltoken' | 'google')}>
         <TabsList className="w-full h-7">
           <TabsTrigger value="legacy" className="flex-1 text-[10px]">Legacy</TabsTrigger>
           <TabsTrigger value="ltoken" className="flex-1 text-[10px]">Ltoken</TabsTrigger>
+          <TabsTrigger value="google" className="flex-1 text-[10px]">Google</TabsTrigger>
         </TabsList>
 
         <TabsContent value="legacy" className="flex flex-col gap-1.5 mt-1.5">
@@ -148,6 +180,39 @@ function AddBotForm({ onDone }: { onDone: () => void }) {
             onChange={(e) => setLtokenStr(e.target.value)}
             className="h-7 text-xs font-mono"
             required={method === 'ltoken'}
+          />
+        </TabsContent>
+        <TabsContent value="google" className="flex flex-col gap-1.5 mt-1.5">
+          <Input
+            placeholder="Google result JSON"
+            value={googleJson}
+            onChange={(e) => setGoogleJson(e.target.value)}
+            className="h-7 text-xs font-mono"
+            autoComplete="off"
+            required={method === 'google'}
+          />
+          <Input
+            placeholder="RID (32 karakter)"
+            value={rid}
+            onChange={(e) => setRid(e.target.value)}
+            className="h-7 text-xs font-mono"
+            autoComplete="off"
+            required={method === 'google'}
+          />
+          <Input
+            placeholder="MAC (aa:bb:cc:dd:ee:ff)"
+            value={mac}
+            onChange={(e) => setMac(e.target.value)}
+            className="h-7 text-xs font-mono"
+            autoComplete="off"
+            required={method === 'google'}
+          />
+          <Input
+            placeholder="WK (kosong = acak)"
+            value={wk}
+            onChange={(e) => setWk(e.target.value)}
+            className="h-7 text-xs font-mono"
+            autoComplete="off"
           />
         </TabsContent>
       </Tabs>
