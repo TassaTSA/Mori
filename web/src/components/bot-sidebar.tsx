@@ -83,6 +83,7 @@ function AddBotForm({ onDone }: { onDone: () => void }) {
   const [rid, setRid] = useState('')
   const [mac, setMac] = useState('')
   const [wk, setWk] = useState('')
+  const [autoSpawn, setAutoSpawn] = useState(true)
 
   const [link, setLink] = useState('')
   const [deviceMode, setDeviceMode] = useState<'auto' | 'manual'>('auto')
@@ -92,6 +93,29 @@ function AddBotForm({ onDone }: { onDone: () => void }) {
       const d = JSON.parse(localStorage.getItem('mori.google.device') || 'null')
       if (d) { setRid(d.rid); setMac(d.mac); setWk(d.wk) }
     } catch { /* abaikan */ }
+  }, [])
+
+  useEffect(() => {
+    const m = window.location.hash.match(/googlejson=([^&]+)/)
+    if (!m) return
+    let t = ''
+    try { t = decodeURIComponent(m[1]) } catch { return }
+    window.history.replaceState(null, '', window.location.pathname + window.location.search)
+    setMethod('google')
+    setGoogleJson(t)
+    let ok = false
+    try {
+      const d = JSON.parse(t.trim())
+      ok = d?.status === 'success' && d.accountType === 'google' && !!d.token
+    } catch { /* abaikan */ }
+    if (!ok) { setError('JSON dari userscript tidak valid'); return }
+    if (!localStorage.getItem('mori.google.device')) {
+      setError('Device belum ada, ambil link Google dulu di browser ini')
+      return
+    }
+    setTimeout(() => {
+      (document.getElementById('mori-add-bot') as HTMLFormElement | null)?.requestSubmit()
+    }, 600)
   }, [])
 
   function randomHex(n: number) {
@@ -172,6 +196,33 @@ function AddBotForm({ onDone }: { onDone: () => void }) {
     }
   }
 
+  function isGoogleOk(t: string) {
+    try {
+      const d = JSON.parse(t.trim())
+      return d?.status === 'success' && d.accountType === 'google' && !!d.token
+    } catch { return false }
+  }
+
+  const jsonStatus = !googleJson.trim() ? '' : isGoogleOk(googleJson) ? 'ok' : 'bad'
+
+  function maybeAutoSpawn(t: string) {
+    if (!autoSpawn || loading || !isGoogleOk(t) || !(rid && mac && wk)) return
+    setTimeout(() => {
+      const f = document.getElementById('mori-add-bot') as HTMLFormElement | null
+      f?.requestSubmit()
+    }, 150)
+  }
+
+  async function pasteGoogleJson() {
+    try {
+      const t = await navigator.clipboard.readText()
+      setGoogleJson(t)
+      maybeAutoSpawn(t)
+    } catch {
+      setError('Clipboard diblok browser (butuh HTTPS). Tahan kolom JSON lalu pilih Tempel.')
+    }
+  }
+
   async function handleSubmit(e: React.SyntheticEvent<HTMLFormElement>) {
     e.preventDefault()
     setError('')
@@ -198,7 +249,7 @@ function AddBotForm({ onDone }: { onDone: () => void }) {
   }
 
   return (
-    <form onSubmit={handleSubmit} className="flex flex-col gap-1.5">
+    <form id="mori-add-bot" onSubmit={handleSubmit} className="flex flex-col gap-1.5">
       <Tabs value={method} onValueChange={(v) => setMethod(v as 'legacy' | 'ltoken' | 'google')}>
         <TabsList className="w-full h-7">
           <TabsTrigger value="legacy" className="flex-1 text-[10px]">Legacy</TabsTrigger>
@@ -258,10 +309,21 @@ function AddBotForm({ onDone }: { onDone: () => void }) {
             placeholder="Google result JSON"
             value={googleJson}
             onChange={(e) => setGoogleJson(e.target.value)}
+            onPaste={(e) => maybeAutoSpawn(e.clipboardData.getData('text'))}
             className="h-7 text-xs font-mono"
             autoComplete="off"
             required={method === 'google'}
           />
+          <div className="flex gap-1">
+            <button type="button" onClick={pasteGoogleJson} className="h-7 flex-1 rounded border border-border text-[10px]">
+              Tempel dari clipboard
+            </button>
+            <button type="button" onClick={() => setAutoSpawn(!autoSpawn)} className={'h-7 flex-1 rounded border border-border text-[10px] ' + (autoSpawn ? 'bg-primary text-primary-foreground' : '')}>
+              Auto-spawn: {autoSpawn ? 'ON' : 'OFF'}
+            </button>
+          </div>
+          {jsonStatus === 'ok' && <span className="text-[10px] text-green-500">JSON valid</span>}
+          {jsonStatus === 'bad' && <span className="text-[10px] text-red-500">JSON belum valid (harus status success, accountType google, ada token)</span>}
           {deviceMode === 'manual' && (
           <Input
             placeholder="RID (32 karakter)"
