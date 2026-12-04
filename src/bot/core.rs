@@ -141,6 +141,8 @@ pub struct Bot {
     pub players: std::collections::HashMap<u32, Player>,
     /// The bot's inventory, updated on SendInventoryState.
     pub inventory: Inventory,
+    /// Local place decrements not yet confirmed by a server ModifyItemInventory.
+    pub pending_place: std::collections::HashMap<u16, u32>,
     /// The current world, updated on SendMapData.
     pub world: Option<Arc<World>>,
     /// Active peer, set on Connect and cleared on Disconnect.
@@ -296,6 +298,7 @@ impl Bot {
             local: LocalPlayer::default(),
             players: std::collections::HashMap::new(),
             inventory: Inventory::default(),
+            pending_place: std::collections::HashMap::new(),
             world: None,
             state,
             cmd_rx,
@@ -466,6 +469,7 @@ rid|{rid}\nplatformID|0,1,1\ndeviceVersion|0\ncountry|jp\nhash|{hash}\nmac|{mac}
             local: LocalPlayer::default(),
             players: std::collections::HashMap::new(),
             inventory: Inventory::default(),
+            pending_place: std::collections::HashMap::new(),
             world: None,
             state,
             cmd_rx,
@@ -1048,6 +1052,7 @@ pub fn sleep_ms(&mut self, ms: u64) {
                                                 inv.item_count
                                             ));
                                             self.inventory = inv.clone();
+                                            self.pending_place.clear();
                                             self.emit_inventory_update();
                                         }
                                         Err(e) => self.log_console(format!(
@@ -1824,7 +1829,16 @@ pub fn sleep_ms(&mut self, ms: u64) {
         let item_id = pkt.value as u16;
         if pkt.jump_count != 0 {
             let amount = pkt.jump_count;
-            self.inventory.sub_item(item_id, amount);
+            let covered = match self.pending_place.get_mut(&item_id) {
+                Some(p) if *p >= amount as u32 => {
+                    *p -= amount as u32;
+                    true
+                }
+                _ => false,
+            };
+            if !covered {
+                self.inventory.sub_item(item_id, amount);
+            }
             self.log_console(format!(
                 "[Bot] ModifyItemInventory item={item_id} -{amount}"
             ));
@@ -2180,6 +2194,12 @@ pub fn sleep_ms(&mut self, ms: u64) {
         pkt.packet_type = GamePacketType::State;
         pkt.flags = flags;
         self.send_game_packet(&pkt, true);
+        if !is_punch && item_id != 18 && item_id != 32 {
+            *self.pending_place.entry(item_id as u16).or_insert(0) += 1;
+            self.inventory.sub_item(item_id as u16, 1);
+            self.emit_inventory_update();
+        }
+
         self.sleep_ms(self.delays.place_ms);
 
     }
