@@ -221,7 +221,7 @@ async fn google_link(Json(req): Json<GoogleLinkRequest>) -> Json<serde_json::Val
         let server = crate::server_data::get_server_data_proxied(false, &info, None)
             .map_err(|e| format!("server_data gagal: {e}"))?;
         let links = crate::dashboard::get_dashboard_proxied(
-            &server.loginurl, &info, &server.meta, Some((req.rid.as_str(), req.mac.as_str(), req.wk.as_str())), None,
+            &server.loginurl, &info, &server.meta, None, None,
         )
         .map_err(|e| format!("dashboard gagal: {e}"))?;
         links.google.ok_or_else(|| "link Google tidak ditemukan".to_string())
