@@ -427,60 +427,41 @@ function AutoPanel({ botId }: { botId: number }) {
     if (mode !== 'break' && id === 0) { alert('Pilih item dulu'); return }
     const wait = Math.max(50, parseInt(delay, 10) || 200)
     const max = Math.max(0, parseInt(rounds, 10) || 0)
-        const lua = `-- @auto-restart
+            const lua = `-- @auto-restart
 local pts = {${sel.map((p) => '{' + p + '}').join(',')}}
 local id, wait, max = ${id}, ${wait}, ${max}
 local doPut, doBreak = ${mode !== 'break'}, ${mode !== 'put'}
-local MAX_HITS = 80
-
-local function fgAt(dx, dy)
-  local me = getLocal()
-  if not me then return nil end
-  local x = math.floor(me.posx / 32) + dx
-  local y = math.floor(me.posy / 32) + dy
-  if x < 0 or y < 0 then return nil end
-  local t = getTile(x, y)
-  return t and t.fg
-end
-
-local function target(v)
-  return v ~= nil and v ~= 0 and v ~= 6 and v ~= 8 and (id == 0 or v == id)
-end
 
 while true do
-  -- TANGKAP ERROR: Jika bot mati / koneksi putus, hentikan script ini
   local ok = pcall(function()
     local bot = getBot()
-    if not bot then return end
+    if not bot then
+      print("[Auto] Bot belum masuk world, menunggu...")
+      return
+    end
     local round = 0
     while max == 0 or round < max do
       round = round + 1
+      if round % 20 == 1 then
+        print("[Auto] Round " .. round .. " berjalan...")
+      end
       for _, p in ipairs(pts) do
         local dx, dy = p[1], p[2]
-        if doPut and id ~= 0 and fgAt(dx, dy) == 0 then
+        if doPut and id ~= 0 then
           bot:place(dx, dy, id)
-          for _ = 1, 6 do
-            sleep(wait)
-            local v = fgAt(dx, dy)
-            if v ~= nil and v ~= 0 then break end
-          end
+          sleep(wait)
         end
         if doBreak then
-          local n = 0
-          while n < MAX_HITS and target(fgAt(dx, dy)) do
-            bot:hit(dx, dy)
-            n = n + 1
-            sleep(wait)
-          end
+          bot:hit(dx, dy)
+          sleep(wait)
         end
       end
-      sleep(wait)
     end
   end)
-  
-  -- JIKA ERROR, KELUAR DARI LOOP
-  if not ok then break end
-  
+  if not ok then
+    print("[Auto] Script error, supervisor akan restart")
+    break
+  end
   sleep(1000)
 end`
     api.sendCmd(botId, { type: 'run_script', content: lua }).catch(() => {})
