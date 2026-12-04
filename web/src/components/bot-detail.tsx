@@ -420,14 +420,18 @@ function AutoPanel({ botId }: { botId: number }) {
   const toggle = (p: string) =>
     setSel((old) => (old.includes(p) ? old.filter((v) => v !== p) : [...old, p]))
 
-    const start = () => {
+      const start = () => {
     const parsed = parseInt(item, 10)
     const id = Number.isNaN(parsed) ? 0 : parsed
     if (sel.length === 0) { alert('Pilih minimal 1 tile'); return }
     if (mode !== 'break' && id === 0) { alert('Pilih item dulu'); return }
     const wait = Math.max(50, parseInt(delay, 10) || 200)
     const max = Math.max(0, parseInt(rounds, 10) || 0)
-            const lua = `-- @auto-restart
+    
+    // 1. MATIKAN SCRIPT LAMA DULU (Kunci anti-deadlock)
+    api.sendCmd(botId, { type: 'stop_script' }).catch(() => {});
+
+    const lua = `-- @auto-restart
 local pts = {${sel.map((p) => '{' + p + '}').join(',')}}
 local id, wait, max = ${id}, ${wait}, ${max}
 local doPut, doBreak = ${mode !== 'break'}, ${mode !== 'put'}
@@ -435,10 +439,14 @@ local doPut, doBreak = ${mode !== 'break'}, ${mode !== 'put'}
 while true do
   local ok = pcall(function()
     local bot = getBot()
-    if not bot then
-      print("[Auto] Bot belum masuk world, menunggu...")
+    local me = getLocal()
+    
+    -- JIKA BOT DISCONNECT, TUNGGU
+    if not bot or not me then
+      print("[Auto] Bot terputus / belum masuk world. Menunggu...")
       return
     end
+
     local round = 0
     while max == 0 or round < max do
       round = round + 1
@@ -458,15 +466,20 @@ while true do
       end
     end
   end)
+  
   if not ok then
-    print("[Auto] Script error, supervisor akan restart")
+    print("[Auto] Script error, restart...")
     break
   end
+  
   sleep(1000)
 end`
-    api.sendCmd(botId, { type: 'run_script', content: lua }).catch(() => {})
-  }
 
+    // 2. BERI JEDA 100MS AGAR THREAD LAMA MATI, LALU JALANKAN SCRIPT BARU
+    setTimeout(() => {
+      api.sendCmd(botId, { type: 'run_script', content: lua }).catch(() => {})
+    }, 100)
+  }
   const halt = () => api.sendCmd(botId, { type: 'stop_script' }).catch(() => {})
 
   const say = () => {
