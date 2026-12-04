@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { Plus, Trash2, ChevronDown, ChevronRight, Loader2, X } from 'lucide-react'
 import { useAtom, useAtomValue, useSetAtom } from 'jotai'
 import { botsAtom, selectedBotIdAtom } from '@/lib/store'
@@ -85,13 +85,39 @@ function AddBotForm({ onDone }: { onDone: () => void }) {
   const [wk, setWk] = useState('')
 
   const [link, setLink] = useState('')
+  const [deviceMode, setDeviceMode] = useState<'auto' | 'manual'>('auto')
+
+  useEffect(() => {
+    try {
+      const d = JSON.parse(localStorage.getItem('mori.google.device') || 'null')
+      if (d) { setRid(d.rid); setMac(d.mac); setWk(d.wk) }
+    } catch { /* abaikan */ }
+  }, [])
+
+  function randomHex(n: number) {
+    return Array.from(crypto.getRandomValues(new Uint8Array(n)), (v) =>
+      v.toString(16).padStart(2, '0'),
+    )
+  }
+
+  function newDevice() {
+    const d = {
+      rid: randomHex(16).join('').toUpperCase(),
+      mac: ['02', ...randomHex(5)].join(':'),
+      wk: randomHex(16).join('').toUpperCase(),
+    }
+    setRid(d.rid); setMac(d.mac); setWk(d.wk)
+    setLink(''); setGoogleJson('')
+    return d
+  }
 
   async function fetchGoogleLink() {
     setError('')
     setLink('')
-    const r = rid.trim().toUpperCase()
-    const m = mac.trim()
-    const w = wk.trim().toUpperCase() || Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) =>
+    const d = deviceMode === 'auto' && !(rid && mac && wk) ? newDevice() : { rid, mac, wk }
+    const r = d.rid.trim().toUpperCase()
+    const m = d.mac.trim()
+    const w = d.wk.trim().toUpperCase() || Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) =>
       b.toString(16).padStart(2, '0'),
     ).join('').toUpperCase()
     if (!/^[0-9A-F]{32}$/.test(r) || !/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i.test(m)) {
@@ -99,6 +125,7 @@ function AddBotForm({ onDone }: { onDone: () => void }) {
       return
     }
     setWk(w)
+    try { localStorage.setItem('mori.google.device', JSON.stringify({ rid: r, mac: m, wk: w })) } catch { /* abaikan */ }
     try {
       const res = await api.googleLink({ rid: r, mac: m, wk: w })
       if (res.url) setLink(res.url)
@@ -207,6 +234,18 @@ function AddBotForm({ onDone }: { onDone: () => void }) {
           />
         </TabsContent>
         <TabsContent value="google" className="flex flex-col gap-1.5 mt-1.5">
+          <div className="flex gap-1">
+            {(['auto', 'manual'] as const).map((m) => (
+              <button key={m} type="button" onClick={() => setDeviceMode(m)} className={'h-7 flex-1 rounded border border-border text-[10px] ' + (deviceMode === m ? 'bg-primary text-primary-foreground' : '')}>
+                {m === 'auto' ? 'Auto' : 'Manual'}
+              </button>
+            ))}
+          </div>
+          {deviceMode === 'auto' && (
+            <button type="button" onClick={newDevice} className="h-7 rounded border border-border text-[10px]">
+              Device baru (acak RID, MAC, WK)
+            </button>
+          )}
           <button type="button" onClick={fetchGoogleLink} className="h-7 rounded border border-border text-xs">
             Ambil link Google
           </button>
@@ -223,6 +262,7 @@ function AddBotForm({ onDone }: { onDone: () => void }) {
             autoComplete="off"
             required={method === 'google'}
           />
+          {deviceMode === 'manual' && (
           <Input
             placeholder="RID (32 karakter)"
             value={rid}
@@ -231,6 +271,8 @@ function AddBotForm({ onDone }: { onDone: () => void }) {
             autoComplete="off"
             required={method === 'google'}
           />
+          )}
+          {deviceMode === 'manual' && (
           <Input
             placeholder="MAC (aa:bb:cc:dd:ee:ff)"
             value={mac}
@@ -239,6 +281,8 @@ function AddBotForm({ onDone }: { onDone: () => void }) {
             autoComplete="off"
             required={method === 'google'}
           />
+          )}
+          {deviceMode === 'manual' && (
           <Input
             placeholder="WK (kosong = acak)"
             value={wk}
@@ -246,6 +290,7 @@ function AddBotForm({ onDone }: { onDone: () => void }) {
             className="h-7 text-xs font-mono"
             autoComplete="off"
           />
+          )}
         </TabsContent>
       </Tabs>
 
