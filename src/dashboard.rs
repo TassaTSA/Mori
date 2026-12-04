@@ -1,7 +1,7 @@
 use std::time::Duration;
 use scraper::{Html, Selector};
 use crate::constants::get_fhash;
-use crate::protocol::crypto::{compute_klv, hash_string};
+use crate::protocol::crypto::{compute_klv, generate_rid, hash_string};
 use crate::server_data::LoginInfo;
 use serde_json;
 
@@ -19,12 +19,15 @@ pub fn get_dashboard_proxied(
     login_url: &str,
     login_info: &LoginInfo,
     meta: &str,
-    rid: &str,
-    mac: &str,
-    wk: &str,
+    device: Option<(&str, &str, &str)>,
     proxy_url: Option<&str>,
 ) -> Result<DashboardLinks> {
-    let hash = hash_string(&format!("{mac}RT"));
+    let random_rid = generate_rid();
+    let (rid, mac, wk) = device.unwrap_or((random_rid.as_str(), "02:00:00:00:00:00", "NONE0"));
+    let hash = match device {
+        Some(_) => hash_string(&format!("{mac}RT")),
+        None => hash_string("RT"),
+    };
     let klv = compute_klv(
         &login_info.game_version,
         &login_info.protocol.to_string(),

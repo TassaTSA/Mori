@@ -47,6 +47,7 @@ pub(super) fn fetch_credentials(
             &server_data.loginurl,
             &login_info,
             &server_data.meta,
+            None,
             proxy_url,
         ) {
             Ok(d) => d,
