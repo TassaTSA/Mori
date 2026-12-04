@@ -163,7 +163,9 @@ pub fn check_token(
     let response: Value = match serde_json::from_str(&body) {
         Ok(v) => v,
         Err(e) => {
-            let snippet: String = body.chars().take(200).collect();
+            let title = body.split("<title>").nth(1).and_then(|t| t.split("</title>").next()).unwrap_or("-").trim().to_string();
+            let rest: String = body.chars().skip(200).take(500).collect();
+            let snippet: String = format!("title={title} | {rest}");
             return Err(anyhow::anyhow!(
                 "bukan JSON ({e}); panjang={}; isi: {}",
                 body.len(),
