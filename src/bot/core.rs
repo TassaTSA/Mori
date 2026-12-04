@@ -2146,7 +2146,6 @@ pub fn sleep_ms(&mut self, ms: u64) {
 
     pub fn place(&mut self, offset_x: i32, offset_y: i32, item_id: u32, is_punch: bool) {
         if !is_punch && !self.inventory.has_item(item_id as u16, 1) {
-            self.log_console(format!("[Bot] place skip: item {item_id} habis di inventory lokal"));
             return;
         }
 
