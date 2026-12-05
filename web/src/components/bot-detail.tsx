@@ -488,7 +488,11 @@ end`
       api.sendCmd(botId, { type: 'run_script', content: lua }).catch(() => {})
     }, 100)
   }
-  const halt = () => api.sendCmd(botId, { type: 'stop_script' }).catch(() => {})
+  const halt = () => {
+    api.sendCmd(botId, { type: 'stop_script' }).catch(() => {})
+    // matikan juga auto put (item 0 = kosongkan daftar tile)
+    api.sendCmd(botId, { type: 'set_auto_put', tiles: [], item: 0 }).catch(() => {})
+  }
 
   const say = () => {
     const text = chat.trim()
