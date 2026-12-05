@@ -219,6 +219,8 @@ pub struct Bot {
     ws_tx: Option<WsTx>,
     /// Last broadcast ping value — used to suppress redundant BotPing events.
     last_ping: u32,
+    /// Tile (x, y, item) yang langsung di-put begitu kosong dan boleh.
+    pub auto_put: Vec<(u32, u32, u16)>,
 }
 
 fn sorted_blacklist_vec(set: &HashSet<u16>) -> Vec<u16> {
@@ -325,6 +327,7 @@ impl Bot {
             bot_id,
             ws_tx,
             last_ping: 0,
+            auto_put: Vec::new(),
         };
 
         {
@@ -497,6 +500,7 @@ rid|{rid}\nplatformID|0,1,1\ndeviceVersion|0\ncountry|jp\nhash|{hash}\nmac|{mac}
             bot_id,
             ws_tx,
             last_ping: 0,
+            auto_put: Vec::new(),
         };
 
         {
@@ -1659,6 +1663,7 @@ rid|{}\nplatformID|0,1,1\ndeviceVersion|0\ncountry|jp\nhash|{}\nmac|{}\nwk|{}\nz
             self.emit_inventory_update();
         }
         self.log_console(format!("[Bot] TileChange ({x},{y}) item={item_id}"));
+        self.check_auto_put();
     }
 
     fn on_send_tile_update_data(&mut self, pkt: &GameUpdatePacket) {
@@ -1692,6 +1697,7 @@ rid|{}\nplatformID|0,1,1\ndeviceVersion|0\ncountry|jp\nhash|{}\nmac|{}\nwk|{}\nz
                     bg,
                 });
                 self.log_console(format!("[Bot] TileUpdateData ({x},{y})"));
+        self.check_auto_put();
             }
             Err(e) => {
                 self.log_console(format!("[Bot] TileUpdateData failed ({x},{y}) (Error: {e})"));
@@ -1736,6 +1742,7 @@ rid|{}\nplatformID|0,1,1\ndeviceVersion|0\ncountry|jp\nhash|{}\nmac|{}\nwk|{}\nz
                         bg,
                     });
                     self.log_console(format!("[Bot] TileUpdateDataMultiple ({x},{y})"));
+        self.check_auto_put();
                 }
                 Err(e) => {
                     self.log_console(format!("[Bot] TileUpdateDataMultiple failed ({x},{y}) (Error: {e})"));
@@ -1775,6 +1782,7 @@ rid|{}\nplatformID|0,1,1\ndeviceVersion|0\ncountry|jp\nhash|{}\nmac|{}\nwk|{}\nz
             });
         }
         self.log_console(format!("[Bot] TileTreeState ({x},{y}) harvested"));
+        self.check_auto_put();
     }
 
     fn on_modify_item_inventory(&mut self, pkt: &GameUpdatePacket) {
@@ -2028,6 +2036,7 @@ rid|{}\nplatformID|0,1,1\ndeviceVersion|0\ncountry|jp\nhash|{}\nmac|{}\nwk|{}\nz
             bg,
         });
         self.log_console(format!("[Bot] SendLock tile=({x},{y}) item={fg}"));
+        self.check_auto_put();
     }
 
     fn on_tile_apply_damage(&mut self, pkt: &GameUpdatePacket) {
@@ -2103,6 +2112,7 @@ rid|{}\nplatformID|0,1,1\ndeviceVersion|0\ncountry|jp\nhash|{}\nmac|{}\nwk|{}\nz
 
     pub fn place(&mut self, offset_x: i32, offset_y: i32, item_id: u32, is_punch: bool) {
         if !is_punch && !self.inventory.has_item(item_id as u16, 1) {
+            self.sleep_ms(self.delays.place_ms);
             return;
         }
 
@@ -2113,11 +2123,16 @@ rid|{}\nplatformID|0,1,1\ndeviceVersion|0\ncountry|jp\nhash|{}\nmac|{}\nwk|{}\nz
 
         if tile_x > base_x + 4 || tile_x < base_x - 4 || tile_y > base_y + 4 || tile_y < base_y - 4
         {
+            self.sleep_ms(self.delays.place_ms);
             return;
         }
 
         if !is_punch && item_id != 32 {
             if tile_x < 0 || tile_y < 0 {
+                return;
+            }
+            if !self.can_put(tile_x as u32, tile_y as u32) {
+                self.sleep_ms(self.delays.place_ms);
                 return;
             }
             let is_bg = self.items_dat
@@ -2131,7 +2146,7 @@ rid|{}\nplatformID|0,1,1\ndeviceVersion|0\ncountry|jp\nhash|{}\nmac|{}\nwk|{}\nz
                 if let Some(t) = w.tile_map.tiles.get(idx) {
                     let terisi = if is_bg { t.bg_item_id != 0 } else { t.fg_item_id != 0 };
                     if terisi {
-                        self.sleep_ms(self.delays.place_ms);
+                        self.sleep_ms(10);
                         return;
                     }
                 }
@@ -2684,7 +2699,7 @@ rid|{}\nplatformID|0,1,1\ndeviceVersion|0\ncountry|jp\nhash|{}\nmac|{}\nwk|{}\nz
                 let cx = ((self.pos_x / 32.0).round() as i32) + x;
                 let cy = ((self.pos_y / 32.0).round() as i32) + y;
                 if cx < 0 || cy < 0 { return; }
-                self.walk((cx + x) as u32, (cy + y) as u32);
+                self.walk(cx as u32, cy as u32);
             }
             BotCommand::WalkTo { x, y } => {
                 self.find_path(x, y);
@@ -2801,11 +2816,71 @@ rid|{}\nplatformID|0,1,1\ndeviceVersion|0\ncountry|jp\nhash|{}\nmac|{}\nwk|{}\nz
                 st.collect_radius_tiles = self.collect_radius_tiles;
                 st.collect_blacklist = sorted_blacklist_vec(&self.collect_blacklist);
             }
+            BotCommand::SetAutoPut { tiles, item } => {
+                let bx = (self.pos_x / 32.0).floor() as i32;
+                let by = (self.pos_y / 32.0).floor() as i32;
+                self.auto_put = if item == 0 {
+                    Vec::new()
+                } else {
+                    tiles
+                        .into_iter()
+                        .filter_map(|(dx, dy)| {
+                            let (x, y) = (bx + dx, by + dy);
+                            (x >= 0 && y >= 0).then(|| (x as u32, y as u32, item as u16))
+                        })
+                        .collect()
+                };
+                self.check_auto_put();
+            }
             BotCommand::AcceptAccess => self.accept_access(),
         }
     }
 
     // ── Lua-callable helpers ────────────────────────────────────────────────────
+
+    fn can_put(&self, x: u32, y: u32) -> bool {
+        let Some(w) = &self.world else { return false };
+        if x >= w.tile_map.width || y >= w.tile_map.height {
+            return false;
+        }
+        let perm = w.tile_map.get_tile_permission(x, y, self.local.user_id);
+        perm != WorldTilePermission::NONE && perm != WorldTilePermission::BREAK
+    }
+
+    fn put_now(&mut self, tile_x: i32, tile_y: i32, item_id: u32) {
+        if !self.inventory.has_item(item_id as u16, 1) {
+            return;
+        }
+        let base_x = (self.pos_x / 32.0).floor() as i32;
+        let mut pkt = GameUpdatePacket {
+            packet_type: GamePacketType::TileChangeRequest,
+            vector_x: self.pos_x,
+            vector_y: self.pos_y,
+            int_x: tile_x,
+            int_y: tile_y,
+            value: item_id,
+            ..Default::default()
+        };
+        self.send_game_packet(&pkt, true);
+        let mut flags = packet::PacketFlags::PLACE | packet::PacketFlags::STANDING;
+        flags.set(packet::PacketFlags::FACING_LEFT, base_x > tile_x);
+        pkt.packet_type = GamePacketType::State;
+        pkt.flags = flags;
+        self.send_game_packet(&pkt, true);
+    }
+
+    fn check_auto_put(&mut self) {
+        for (x, y, it) in self.auto_put.clone() {
+            let empty = self
+                .world
+                .as_ref()
+                .and_then(|w| w.tile_map.tiles.get((y * w.tile_map.width + x) as usize))
+                .map_or(false, |t| t.fg_item_id == 0);
+            if empty && self.can_put(x, y) {
+                self.put_now(x as i32, y as i32, it as u32);
+            }
+        }
+    }
 
     pub fn disconnect(&mut self) {
         if let Some(id) = self.peer_id {

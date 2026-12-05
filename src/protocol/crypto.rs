@@ -57,11 +57,7 @@ pub fn random_mac() -> String {
     )
 }
 
-/// Generates a 32-char uppercase hex RID derived from the current nanosecond timestamp.
+/// Generates a random 32-char uppercase hex RID.
 pub fn generate_rid() -> String {
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    format!("{:032X}", nanos)
+    random_hex(32)
 }
