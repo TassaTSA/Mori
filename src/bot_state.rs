@@ -192,6 +192,7 @@ pub enum BotCommand {
     WalkTo { x: u32, y: u32 },
     RunScript { content: String },
     StopScript,
+    SetAutoPut { tiles: Vec<(i32, i32)>, item: u32 },
     Say { text: String },
     Warp { name: String, id: String },
     Disconnect,

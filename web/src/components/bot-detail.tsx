@@ -431,10 +431,18 @@ function AutoPanel({ botId }: { botId: number }) {
     // 1. MATIKAN SCRIPT LAMA DULU (Kunci anti-deadlock)
     api.sendCmd(botId, { type: 'stop_script' }).catch(() => {});
 
+    const putTiles = sel.map((q) => q.split(',').map(Number))
+    api.sendCmd(botId, {
+      type: 'set_auto_put',
+      tiles: mode === 'break' ? [] : putTiles,
+      item: mode === 'break' ? 0 : id,
+    }).catch(() => {})
+    if (mode === 'put') return
+
     const lua = `-- @auto-restart
 local pts = {${sel.map((p) => '{' + p + '}').join(',')}}
 local id, wait, max = ${id}, ${wait}, ${max}
-local doPut, doBreak = ${mode !== 'break'}, ${mode !== 'put'}
+local doPut, doBreak = false, ${mode !== 'put'}
 
 while true do
   local ok = pcall(function()
