@@ -360,9 +360,8 @@ impl Bot {
         bot_id: u32,
         ws_tx: Option<WsTx>,
     ) -> Self {
-        let (ltoken, _tok_rid, _tok_mac, _tok_wk) = Self::parse_ltoken_string(ltoken_str)
+        let (ltoken, rid, mac, wk) = Self::parse_ltoken_string(ltoken_str)
             .expect("[Bot] Invalid ltoken string — expected token|rid|mac|wk");
-        let (rid, mac, wk) = if std::env::var("MORI_KEEP_TOKEN_DEVICE").is_ok() { (_tok_rid, _tok_mac, _tok_wk) } else { (generate_rid(), random_mac(), random_hex(32)) };
 
         let hash = hash_string(&format!("{}RT", mac));
         let hash2 = hash_string(&format!("{}RT", random_hex(16)));
