@@ -222,6 +222,7 @@ pub struct Bot {
     /// Tile (x, y, item) yang langsung di-put begitu kosong dan boleh.
     pub auto_put: Vec<(u32, u32, u16)>,
     auto_put_timer: std::time::Instant,
+    pub auto_put_spam: bool,
 }
 
 fn sorted_blacklist_vec(set: &HashSet<u16>) -> Vec<u16> {
@@ -330,6 +331,7 @@ impl Bot {
             last_ping: 0,
             auto_put: Vec::new(),
             auto_put_timer: std::time::Instant::now(),
+            auto_put_spam: true,
         };
 
         {
@@ -503,6 +505,7 @@ rid|{rid}\nplatformID|0,1,1\ndeviceVersion|0\ncountry|jp\nhash|{hash}\nmac|{mac}
             last_ping: 0,
             auto_put: Vec::new(),
             auto_put_timer: std::time::Instant::now(),
+            auto_put_spam: true,
         };
 
         {
@@ -755,10 +758,11 @@ rid|{}\nplatformID|0,1,1\ndeviceVersion|0\ncountry|jp\nhash|{}\nmac|{}\nwk|{}\nz
             self.service_once();
             self.drain_script_requests();
             if !self.auto_put.is_empty()
-                && self.auto_put_timer.elapsed() >= std::time::Duration::from_millis(300)
+                && self.auto_put_timer.elapsed() >= std::time::Duration::from_millis(
+                    if self.auto_put_spam { 10 } else { 300 })
             {
                 self.auto_put_timer = std::time::Instant::now();
-                self.check_auto_put();
+                if self.auto_put_spam { self.spam_auto_put(); } else { self.check_auto_put(); }
             }
             if self.auto_collect
                 && self.collect_timer.elapsed() >= std::time::Duration::from_millis(self.collect_interval)
@@ -2880,7 +2884,21 @@ rid|{}\nplatformID|0,1,1\ndeviceVersion|0\ncountry|jp\nhash|{}\nmac|{}\nwk|{}\nz
         self.send_game_packet(&pkt, true);
     }
 
+    fn spam_auto_put(&mut self) {
+        for (x, y, it) in self.auto_put.clone() {
+            if !self.inventory.has_item(it, 1) {
+                continue;
+            }
+            if self.can_put(x, y) {
+                self.put_now(x as i32, y as i32, it as u32);
+            }
+        }
+    }
+
     fn check_auto_put(&mut self) {
+        if self.auto_put_spam {
+            return;
+        }
         for (x, y, it) in self.auto_put.clone() {
             let empty = self
                 .world
