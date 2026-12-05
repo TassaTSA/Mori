@@ -155,6 +155,7 @@ export type BotCmd =
   | { type: "walk_to"; x: number; y: number }
   | { type: "run_script"; content: string }
   | { type: "stop_script" }
+  | { type: "set_auto_put"; tiles: number[][]; item: number }
   | { type: "wear"; item_id: number }
   | { type: "unwear"; item_id: number }
   | { type: "drop"; item_id: number; count: number }
